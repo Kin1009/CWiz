@@ -759,11 +759,37 @@ All under `/Volumes/System (USB)/tmp/` unless noted:
 /Volumes/System (USB)/tmp/cwmac/disdrv           (device disassembler: disdrv ROM 0xADDR BYTECOUNT)
 ```
 
+## Appendix B-addendum — later fx‑92B work (same session)
+
+After §6 was written, the 92B workstreams completed and were re-verified:
+
+* `DEV92B_PORT.md` — Hex Editor / KeyTest DEV forks under
+  `/Volumes/Code/Wiz/examples/dev92b/`, A=x `0x3B`, B=frac `0x33`, C=sqrt `0x2B`,
+  D=x^t `0x23`, E=x² `0x1B`, F=; `0x13`, live-boot checks.
+* `DEV92B_ERASE_PATCH.md` — startup erase of `0xB1E0..0xB551` disabled in a copy;
+  patched ROM `…/tmp/dev92b/rom_no_b1e0_erase.bin`.
+* `DEV92B_POWER_OFF_TOOL.md` — `tools/cwii_rom_tool.py`, CWII power-off image.
+* `DEV92B_KEYMAP.md` — all 47 physical keys pressed in a live keytest; every
+  `key()` code recorded (contact sheet `…/tmp/dev92b/keymap/keymap-sheet.png`).
+* **LCD row fix:** CWII reserves VRAM row 0 for firmware status icons; both DEV
+  sources now add an 8px `ROW0` offset via `print_ram()` and raw row writes, so
+  the top text line is no longer cropped (verified live).
+* **Hold-repeat:** left/right/up/down auto-repeat while held, always in injection
+  mode and in normal mode when OPTN item 5 (`Hold: ON/OFF`) is enabled. Implemented
+  in both `hex_editor_92b_dev.cwiz` and `hex_editor_580_patch.cwiz` via a shared
+  `isNavKey()`/`navHoldAction()` pair and a 200 ms initial / 50 ms repeat counter.
+  `ticks()` was tried first but hangs in `__tm0_read` on this CWII emulator, so
+  loop-count timing was retained (correct on real hardware; the control channel
+  renders slowly, so emulator holds need several seconds to show repeats).
+* **ROM project folder:** `/Volumes/System (USB)/FX92B_MODDED/`, parallel to
+  `CY23D_MODDED/`, holds the 92B hex-editor ROM, keytest ROM, no-clear ROM,
+  sources, model files and reports.
+
 ## Appendix C — known evidence gaps
 
 * No `cwx_analyzer.py` on disk; the generalized discovery is `cwx_find.cpp/.hpp`.
-* No `DEV92B_*.md` reports exist under `/Volumes/System (USB)/tmp/`; §6 is based on
-  source/model/script evidence and is explicitly in progress.
+* `DEV92B_*.md` reports now exist (see addendum); earlier §6 was written before
+  they landed and remains an accurate record of the in-progress state at that time.
 * The CY‑23D "hi world" chain used debugger-written launcher state and a reset PC
   rather than UI-typed injection state (documented caveat in `CY23D_RAM_CHAIN.md`).
 * Full ROP text chains cannot be observed in `wizrun` (`POP XRn`/`PUSH QR8` missing);
