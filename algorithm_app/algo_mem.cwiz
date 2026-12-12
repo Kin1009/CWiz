@@ -1,0 +1,74 @@
+// algo_mem.cwiz — reserved RAM layout for the Algorithm cwapp.
+//
+// The fx-580VN X firmware reserves 0xD600..0xD6FF for algorithm data.  We use
+// that window for both the compact token program and the headless-readable
+// state markers.  #avoidmem keeps the CWiz allocator away from it; all access
+// goes through peek()/poke() via rb()/wb(), the same pattern mathapp uses.
+//
+// This file is UTF-8 without BOM.  No obfuscation: every name is literal.
+
+#pragma once
+
+#define PIN_RESERVED 1
+#if PIN_RESERVED
+#avoidmem 0xD600 0xD6FF
+#endif
+
+// Program store: byte 0 = line count, then LINE_STRIDE bytes per line.
+//   [cmd, arg1 low, arg1 high, arg2 low, arg2 high]
+#define ADDR_PROG  0xD600
+
+// Runtime/state markers, also readable by casioctl for headless evidence.
+#define ADDR_STATE 0xD670
+
+#define LINE_STRIDE 5
+#define MAX_LINES  20
+
+// Offsets from ADDR_STATE.
+#define ST_VIEW        0   // 0 prompt, 1 editor, 2 argument entry, 3 run, 4 done
+#define ST_CURSOR      1   // selected editor line
+#define ST_COUNT       2   // mirror of the program line count
+#define ST_LAST_CMD    3   // last executed command id
+#define ST_TURTLE_XL   4   // turtle x, low byte
+#define ST_TURTLE_XH   5   // turtle x, high byte
+#define ST_TURTLE_YL   6   // turtle y, low byte
+#define ST_TURTLE_YH   7   // turtle y, high byte
+#define ST_HEADING     8   // turtle heading in 22.5-degree units (0..15)
+#define ST_STEPS       9   // movement counter, low byte
+#define ST_ERROR      10   // 1 when an endpoint was clipped off-screen
+#define ST_LASTKEY    11   // last accepted key scan index
+#define ST_ARGSTAGE   12   // 0 = first argument (or single argument), 1 = y of Go to
+#define ST_EDITCMD    13   // command being entered
+#define ST_TOP        14   // first editor row shown (scrolling)
+
+#define VIEW_PROMPT 0
+#define VIEW_EDITOR 1
+#define VIEW_ARG    2
+#define VIEW_RUN    3
+#define VIEW_DONE   4
+
+// Byte access to reserved RAM.  peek()/poke() use the RAM data segment;
+// _hpeek/_hpoke would inherit the app's ROM data segment instead.
+int rb(int addr) { return peek(addr); }
+void wb(int addr, int value) { poke(addr, value); }
+
+// Write the current turtle/UI facts into the marker window.
+void publish_state(int view, int cursor, int last_cmd, int x, int y,
+                   int heading, int steps, int error, int stage, int edit_cmd,
+                   int top, int last_key) {
+    wb(ADDR_STATE + ST_VIEW, view);
+    wb(ADDR_STATE + ST_CURSOR, cursor);
+    wb(ADDR_STATE + ST_COUNT, rb(ADDR_PROG));
+    wb(ADDR_STATE + ST_LAST_CMD, last_cmd);
+    wb(ADDR_STATE + ST_TURTLE_XL, x & 255);
+    wb(ADDR_STATE + ST_TURTLE_XH, (x >> 8) & 255);
+    wb(ADDR_STATE + ST_TURTLE_YL, y & 255);
+    wb(ADDR_STATE + ST_TURTLE_YH, (y >> 8) & 255);
+    wb(ADDR_STATE + ST_HEADING, heading & 255);
+    wb(ADDR_STATE + ST_STEPS, steps & 255);
+    wb(ADDR_STATE + ST_ERROR, error);
+    wb(ADDR_STATE + ST_ARGSTAGE, stage);
+    wb(ADDR_STATE + ST_EDITCMD, edit_cmd);
+    wb(ADDR_STATE + ST_TOP, top);
+    wb(ADDR_STATE + ST_LASTKEY, last_key & 255);
+}

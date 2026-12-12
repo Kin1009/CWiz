@@ -1,0 +1,426 @@
+// main.cwiz — CWiz #cwapp 13 "Math test" for fx-580VN X.
+// A small interactive math app in the spirit of the fx-92+ College Algo app.
+// Keys: digits/./operators build an expression, EXE evaluates into Ans,
+// DEL/AC edit/clear, STO+ALPHA-key stores, SHIFT+STO lists all variables.
+// Rendering is delegated to math_fmt.cwiz so the expression, values and
+// variable view share one readable spelling.
+#for 580
+#cwapp 13 "Math test"
+
+#include "math_vars.cwiz"
+#include "math_math.cwiz"
+#include "math_tokens.cwiz"
+#include "math_parser.cwiz"
+#include "math_fmt.cwiz"
+
+// The compiler's CW key table has no K_POWER and maps K_AC to index 34,
+// which is the physical x^ key (KI5/KO3).  The matrix-derived indices below
+// are used instead; see docs/keys.md for the full derivation.
+#define K_AC_MATRIX    29   // KI2/KO4 (compiler calls this 34)
+#define K_POWER_MATRIX 34   // KI5/KO3
+
+int startup_guard;
+int expr_chars;
+int last_result;
+int show_vars;
+int sto_pending;
+int exe_count;
+int prev_key;
+
+int digit_key(int k) {
+    if (k == K_0) { return 0; }
+    if (k == K_1) { return 1; }
+    if (k == K_2) { return 2; }
+    if (k == K_3) { return 3; }
+    if (k == K_4) { return 4; }
+    if (k == K_5) { return 5; }
+    if (k == K_6) { return 6; }
+    if (k == K_7) { return 7; }
+    if (k == K_8) { return 8; }
+    if (k == K_9) { return 9; }
+    return -1;
+}
+
+// Physical key -> variable, from the authoritative ALPHA legends:
+// (-)=A, DEG=B, x^-1=C, sin=D, cos=E, tan=F, (=x, )=y,
+// S<=>D=Z, M+=M, Ans=PreAns.  Used by STO<key> and ALPHA+<key>.
+int var_key(int k) {
+    if (k == K_NEG) { return VAR_A; }
+    if (k == K_DEG) { return VAR_B; }
+    if (k == K_INV) { return VAR_C; }
+    if (k == K_SIN) { return VAR_D; }
+    if (k == K_COS) { return VAR_E; }
+    if (k == K_TAN) { return VAR_F; }
+    if (k == K_LPAREN) { return VAR_X; }
+    if (k == K_RPAREN) { return VAR_Y; }
+    if (k == K_SD) { return VAR_Z; }
+    if (k == K_MPLUS) { return VAR_M; }
+    if (k == K_ANS) { return VAR_PREANS; }
+    return -1;
+}
+
+int var_token(int id) {
+    if (id == VAR_A) { return T_VA; }
+    if (id == VAR_B) { return T_VB; }
+    if (id == VAR_C) { return T_VC; }
+    if (id == VAR_D) { return T_VD; }
+    if (id == VAR_E) { return T_VE; }
+    if (id == VAR_F) { return T_VF; }
+    if (id == VAR_M) { return T_VM; }
+    if (id == VAR_X) { return T_VX; }
+    if (id == VAR_Y) { return T_VY; }
+    if (id == VAR_Z) { return T_VZ; }
+    if (id == VAR_PREANS) { return T_VPRE; }
+    return T_ANS;
+}
+
+int last_token(void) {
+    int n = rb(ADDR_IN);
+    if (n == 0) { return -1; }
+    return rb(ADDR_IN + n);
+}
+
+void push_var(int id) {
+    num_flush();
+    if (sto_pending) {
+        tok_push(T_STO);
+        sto_pending = 0;
+    }
+    tok_push(var_token(id));
+}
+
+int prefix_context(int prev) {
+    if (prev < 0) { return 1; }
+    if (prev <= 99 || prev == T_DEC) { return 0; }
+    if (prev >= T_VA && prev <= T_VZ) { return 0; }
+    if (prev == T_ANS) { return 0; }
+    return 1;
+}
+
+void push_op(int t) {
+    int prev = last_token();
+    num_flush();
+    if (t == T_SUB && prefix_context(prev)) {
+        tok_push(T_NEG);
+    } else {
+        tok_push(t);
+    }
+}
+
+// math_fmt.cwiz supplies the value renderer (fmt_value_draw) and the variable
+// letter table (fmt_var_letter).  Its label helpers pass a char* to print(),
+// which this compiler renders as garbage on the 580 LCD, so the labels below
+// stay as literal strings.  The variable values themselves come from fmt.
+void draw_vars(void) {
+    int i;
+    clear();
+    print(2, 2, "VARIABLES (SHIFT+STO)");
+    for (i = 0; i < 12; i++) {
+        int x = (i < 6) ? 2 : 108;
+        int y = 10 + (i % 6) * 8;
+        if (i == 0) { print(x, y, "M="); x = x + 12; }
+        else if (i == 1) { print(x, y, "Ans="); x = x + 24; }
+        else if (i == 2) { print(x, y, "A="); x = x + 12; }
+        else if (i == 3) { print(x, y, "B="); x = x + 12; }
+        else if (i == 4) { print(x, y, "C="); x = x + 12; }
+        else if (i == 5) { print(x, y, "D="); x = x + 12; }
+        else if (i == 6) { print(x, y, "E="); x = x + 12; }
+        else if (i == 7) { print(x, y, "F="); x = x + 12; }
+        else if (i == 8) { print(x, y, "x="); x = x + 12; }
+        else if (i == 9) { print(x, y, "y="); x = x + 12; }
+        else if (i == 10) { print(x, y, "PreAns="); x = x + 42; }
+        else { print(x, y, "Z="); x = x + 12; }
+        fmt_value_draw(x, y, var_read(i));
+    }
+    print(2, 56, "any key: back");
+    render();
+}
+
+// Single-glyph spelling for ALPHA variables in an expression.  This is a
+// literal switch rather than fmt_var_letter(): that helper dereferences a
+// returned char*, which this compiler renders as '?' on the 580.
+char expr_var_glyph(int t) {
+    if (t == T_ANS) { return 'N'; }
+    if (t == T_VPRE) { return 'P'; }
+    if (t == T_VA) { return 'A'; }
+    if (t == T_VB) { return 'B'; }
+    if (t == T_VC) { return 'C'; }
+    if (t == T_VD) { return 'D'; }
+    if (t == T_VE) { return 'E'; }
+    if (t == T_VF) { return 'F'; }
+    if (t == T_VM) { return 'M'; }
+    if (t == T_VX) { return 'x'; }
+    if (t == T_VY) { return 'y'; }
+    if (t == T_VZ) { return 'z'; }
+    return '?';
+}
+
+// Draw tokens straight to the shadow buffer with literal print() strings:
+// passing a char* (even to a string literal) through a helper renders garbage
+// on this compiler, while a literal argument is reliable.  fmt.cwiz still
+// owns the value spelling used by the Ans line and the variable view.
+int draw_expr(int x, int y) {
+    int p = ADDR_IN + 1;
+    int end = ADDR_IN + 1 + rb(ADDR_IN);
+    while (p < end) {
+        int t = rb(p);
+        if (t <= 99) { x = num(x, y, t); p = p + 1; }
+        else if (t == T_DEC) {
+            x = num(x, y, rb(p + 1));
+            glyph(x, y, '.'); x = x + 6;
+            if (rb(p + 2) < 10) { glyph(x, y, '0'); x = x + 6; }
+            x = num(x, y, rb(p + 2));
+            p = p + 3;
+        }
+        else if (t == T_ADD) { glyph(x, y, '+'); x = x + 6; p = p + 1; }
+        else if (t == T_SUB) { glyph(x, y, '-'); x = x + 6; p = p + 1; }
+        else if (t == T_MUL) { glyph(x, y, '*'); x = x + 6; p = p + 1; }
+        else if (t == T_DIV) { glyph(x, y, '/'); x = x + 6; p = p + 1; }
+        else if (t == T_POW) { glyph(x, y, '^'); x = x + 6; p = p + 1; }
+        else if (t == T_NEG) { glyph(x, y, '-'); x = x + 6; p = p + 1; }
+        else if (t == T_LPAREN) { glyph(x, y, '('); x = x + 6; p = p + 1; }
+        else if (t == T_RPAREN) { glyph(x, y, ')'); x = x + 6; p = p + 1; }
+        else if (t == T_STO) { glyph(x, y, '>'); x = x + 6; p = p + 1; }
+        else if (t == T_EQ) { glyph(x, y, '='); x = x + 6; p = p + 1; }
+        else if (t == T_SQRT) { print(x, y, "sqrt "); x = x + 30; p = p + 1; }
+        else if (t == T_SQUARED) { print(x, y, "x2 "); x = x + 18; p = p + 1; }
+        else if (t == T_CUBED) { print(x, y, "x3 "); x = x + 18; p = p + 1; }
+        else if (t == T_LOG) { print(x, y, "log "); x = x + 24; p = p + 1; }
+        else if (t == T_LN) { print(x, y, "ln "); x = x + 18; p = p + 1; }
+        else if (t == T_INV) { print(x, y, "inv "); x = x + 24; p = p + 1; }
+        else if (t == T_SIN) { print(x, y, "sin "); x = x + 24; p = p + 1; }
+        else if (t == T_COS) { print(x, y, "cos "); x = x + 24; p = p + 1; }
+        else if (t == T_TAN) { print(x, y, "tan "); x = x + 24; p = p + 1; }
+        else if (t == T_CBRT) { print(x, y, "cbrt "); x = x + 30; p = p + 1; }
+        else if (t == T_POW10) { print(x, y, "10^ "); x = x + 24; p = p + 1; }
+        else if (t == T_EXP) { print(x, y, "e^ "); x = x + 18; p = p + 1; }
+        else if (t == T_ASIN) { print(x, y, "asin "); x = x + 30; p = p + 1; }
+        else if (t == T_ACOS) { print(x, y, "acos "); x = x + 30; p = p + 1; }
+        else if (t == T_ATAN) { print(x, y, "atan "); x = x + 30; p = p + 1; }
+        else if (t == T_ANS) { print(x, y, "Ans"); x = x + 18; p = p + 1; }
+        else if (t == T_VPRE) { print(x, y, "PreAns"); x = x + 36; p = p + 1; }
+        else {
+            glyph(x, y, expr_var_glyph(t));
+            x = x + 6;
+            p = p + 1;
+        }
+    }
+    expr_chars = (x - 14) / 6;
+    return x;
+}
+
+// The firmware key helper marks the physical modifier status icons in SB2
+// whenever SHIFT/ALPHA/(M)/STO are held.  This app uses those keys as plain
+// input chords, so keep the whole modifier indicator row dark: zero the
+// status bytes in SB2 and refresh just the 23-byte icon region of the LCD.
+void mask_status(void) {
+    // Clear the entire 23-byte status-icon row (0xF800..0xF816), not just the
+    // four modifier indicators.  setStatus() maps addr -> SB2[addr-0xF800].
+    int a = 0xF800;
+    while (a <= 0xF816) {
+        setStatus(a, LOW);
+        a = a + 1;
+    }
+    renderStatus();
+}
+
+void draw_main(void) {
+    clear();
+    print(2, 2, "MATH TEST 580");
+    print(2, 14, "> ");
+    draw_expr(14, 14);
+    if (num_active) {
+        if (num_hasdot) { print(14, 20, num_int); glyph(20, 20, '.'); print(26, 20, num_frac); }
+        else { print(14, 20, num_int); }
+    }
+    print(2, 26, "tok ", rb(ADDR_IN), " / txt ", expr_chars);
+    print(2, 38, "Ans ");
+    fmt_value_draw(38, 38, last_result);
+    if (sto_pending) { print(2, 50, "STO: press ALPHA+key"); }
+    else { print(2, 50, "EXE eq  AC clr  DEL back"); }
+    render();
+}
+
+// key() reports the lowest-numbered held key, so SHIFT/ALPHA usually mask the
+// key pressed with them.  Read the non-modifier key explicitly instead.
+int find_secondary(void) {
+    if (key_down(K_EXE)) { return K_EXE; }
+    if (key_down(K_STO)) { return K_STO; }
+    if (key_down(K_DEL)) { return K_DEL; }
+    if (key_down(K_AC_MATRIX)) { return K_AC_MATRIX; }
+    if (key_down(K_0)) { return K_0; }
+    if (key_down(K_1)) { return K_1; }
+    if (key_down(K_2)) { return K_2; }
+    if (key_down(K_3)) { return K_3; }
+    if (key_down(K_4)) { return K_4; }
+    if (key_down(K_5)) { return K_5; }
+    if (key_down(K_6)) { return K_6; }
+    if (key_down(K_7)) { return K_7; }
+    if (key_down(K_8)) { return K_8; }
+    if (key_down(K_9)) { return K_9; }
+    if (key_down(K_DOT)) { return K_DOT; }
+    if (key_down(K_ANS)) { return K_ANS; }
+    if (key_down(K_PLUS)) { return K_PLUS; }
+    if (key_down(K_MINUS)) { return K_MINUS; }
+    if (key_down(K_MUL)) { return K_MUL; }
+    if (key_down(K_DIV)) { return K_DIV; }
+    if (key_down(K_POWER_MATRIX)) { return K_POWER_MATRIX; }
+    if (key_down(K_SQRT)) { return K_SQRT; }
+    if (key_down(K_SQUARED)) { return K_SQUARED; }
+    if (key_down(K_LOG)) { return K_LOG; }
+    if (key_down(K_LN)) { return K_LN; }
+    if (key_down(K_INV)) { return K_INV; }
+    if (key_down(K_NEG)) { return K_NEG; }
+    if (key_down(K_DEG)) { return K_DEG; }
+    if (key_down(K_SIN)) { return K_SIN; }
+    if (key_down(K_COS)) { return K_COS; }
+    if (key_down(K_TAN)) { return K_TAN; }
+    if (key_down(K_LPAREN)) { return K_LPAREN; }
+    if (key_down(K_RPAREN)) { return K_RPAREN; }
+    if (key_down(K_SD)) { return K_SD; }
+    if (key_down(K_MPLUS)) { return K_MPLUS; }
+    if (key_down(K_CALC)) { return K_CALC; }
+    return -1;
+}
+
+void handle_key(int k, int shifted, int alpha) {
+    // The shortcut key that launched the app is still held on entry; ignore
+    // that first press so it does not become an expression token.
+    if (startup_guard) { startup_guard = 0; return; }
+    if (k == K_SHIFT || k == K_ALPHA) { return; }
+    if (show_vars) {
+        show_vars = 0;
+        return;
+    }
+    // STO followed by an ALPHA-labelled key stores the current expression.
+    // Leave sto_pending set for push_var(): that is where the T_STO token is
+    // emitted so the parser performs the store through math_vars.var_write().
+    if (sto_pending) {
+        int id = var_key(k);
+        if (id >= 0) { push_var(id); return; }
+        sto_pending = 0;
+    }
+    if (alpha) {
+        int aid = var_key(k);
+        if (aid >= 0) { push_var(aid); return; }
+        if (k == K_CALC) { num_flush(); tok_push(T_EQ); return; }
+    }
+    if (k == K_STO) {
+        if (shifted) { show_vars = 1; }
+        else { num_flush(); sto_pending = 1; }
+        return;
+    }
+    if (k == K_AC_MATRIX) {
+        tok_clear();
+        last_result = 0;
+        math_error = 0;
+        sto_pending = 0;
+        return;
+    }
+    if (k == K_DEL) { num_back(); return; }
+    if (k == K_EXE) {
+        num_flush();
+        last_result = eval_expr();
+        ans_commit(last_result);
+        exe_count = exe_count + 1;
+        return;
+    }
+    // SHIFT variants that are implemented; other SHIFT functions fall
+    // through to the base operation (documented as a limitation).
+    if (shifted) {
+        if (k == K_SQRT) { push_op(T_CBRT); return; }
+        if (k == K_SQUARED) { push_op(T_CUBED); return; }
+        if (k == K_POWER_MATRIX) { push_op(T_SQRT); return; }
+        if (k == K_LOG) { push_op(T_POW10); return; }
+        if (k == K_LN) { push_op(T_EXP); return; }
+        if (k == K_NEG) { push_op(T_LOG); return; }
+        if (k == K_SIN) { push_op(T_ASIN); return; }
+        if (k == K_COS) { push_op(T_ACOS); return; }
+        if (k == K_TAN) { push_op(T_ATAN); return; }
+    }
+    {
+        int d = digit_key(k);
+        if (d >= 0) { num_digit(d); return; }
+    }
+    if (k == K_DOT) { num_dot(); return; }
+    if (k == K_PLUS) { push_op(T_ADD); return; }
+    if (k == K_MINUS) { push_op(T_SUB); return; }
+    if (k == K_MUL) { push_op(T_MUL); return; }
+    if (k == K_DIV) { push_op(T_DIV); return; }
+    if (k == K_POWER_MATRIX) { push_op(T_POW); return; }
+    if (k == K_SQRT) { push_op(T_SQRT); return; }
+    if (k == K_SQUARED) { push_op(T_SQUARED); return; }
+    if (k == K_LOG) { push_op(T_LOG); return; }
+    if (k == K_LN) { push_op(T_LN); return; }
+    if (k == K_INV) { push_op(T_INV); return; }
+    if (k == K_NEG) { push_op(T_NEG); return; }
+    if (k == K_SIN) { push_op(T_SIN); return; }
+    if (k == K_COS) { push_op(T_COS); return; }
+    if (k == K_TAN) { push_op(T_TAN); return; }
+    if (k == K_LPAREN) { push_op(T_LPAREN); return; }
+    if (k == K_RPAREN) { push_op(T_RPAREN); return; }
+    if (k == K_ANS) { push_var(VAR_ANS); return; }
+}
+
+void main(void) {
+    buffered(1);
+    vars_init();
+    tok_clear();
+    last_result = ans_get();
+    show_vars = 0;
+    sto_pending = 0;
+    exe_count = 0;
+    prev_key = -1;
+    startup_guard = 1;
+    wb(ADDR_ALGO, 0);
+    wb(ADDR_ALGO + 1, 0);
+    wb(ADDR_ALGO + 2, 0);
+    draw_main();
+    while (1) {
+        int k = key();
+        int sh = key_down(K_SHIFT);
+        int al = key_down(K_ALPHA);
+        // Clear any modifier icons the firmware key helper just raised,
+        // including on iterations that bail out before drawing.
+        mask_status();
+        int sec = k;
+        int sig;
+        if (sh || al) {
+            sec = find_secondary();
+            if (sec < 0) {
+                prev_key = -1;
+                delay(1);
+                continue;
+            }
+            sig = sec + (sh ? 1000 : 0) + (al ? 2000 : 0);
+        } else {
+            if (k < 0) {
+                prev_key = -1;
+                delay(1);
+                continue;
+            }
+            sig = sec;
+        }
+        // Debounce on the *current* key only: a release (k < 0 above, or no
+        // secondary during a chord) clears prev_key, so a repeated EXE press
+        // is a new action instead of being swallowed.
+        if (sig == prev_key) { delay(1); continue; }
+        prev_key = sig;
+        handle_key(sec, sh, al);
+        // Headless-readable UI markers in the reserved future-algo window:
+        // 0 = variables view, 1 = STO pending, 2 = EXE evaluations (low byte).
+        wb(ADDR_ALGO, show_vars ? 1 : 0);
+        wb(ADDR_ALGO + 1, sto_pending ? 1 : 0);
+        wb(ADDR_ALGO + 2, exe_count & 255);
+        wb(ADDR_ALGO + 4, num_int & 255);
+        wb(ADDR_ALGO + 5, num_frac & 255);
+        wb(ADDR_ALGO + 6, num_hasdot);
+        wb(ADDR_ALGO + 7, num_fracdigits);
+        if (show_vars) { draw_vars(); }
+        else { draw_main(); }
+        // draw_*() rewrites all of SB2; re-mask the status row last so no
+        // modifier indicator survives the render.
+        mask_status();
+        delay(1);
+    }
+}

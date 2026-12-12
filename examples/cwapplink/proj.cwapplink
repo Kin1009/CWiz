@@ -1,5 +1,3 @@
-# Two cwapp sources built into one fx-580VN X ROM.
-# Paths are relative to this file.
-keytest.cwiz
-
-
+# cwapp firmware patch project for the CY-23D / fx-580VN X menu.
+# Single canonical app: KeyTest (slot 2). Shared cwapp runtime is the default.
+keytest_exitfix.cwiz

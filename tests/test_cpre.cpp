@@ -186,8 +186,8 @@ void wt::run_cpre() {
         check("lint: #slot before #cwapp is rejected", e.ok, e.msg);
     }
     {
-        PpErr e = pp_error("#for 580\n#cwapp\n#slot 13\nint app;\n", "1 to 12", "cwapp");
-        check("#slot outside 1..12 is rejected", e.ok, e.msg);
+        PpErr e = pp_error("#for 580\n#cwapp\n#slot 25\nint app;\n", "1 to 12", "cwapp");
+        check("#slot outside 1..24 is rejected", e.ok, e.msg);
     }
     {
         PpErr e = pp_error("#for 580\n#cwapp\n#slot 2\n#slot 3\nint app;\n", "already set",
@@ -289,6 +289,27 @@ void wt::run_cpre() {
             wiz::build_cwiz("#for 580\n#cwapp\n#org 0x25000\nvoid main() { }\n", "cwapp",
                             "t.cwiz");
         check("#org no longer breaks a #cwapp build", b.cwapp && !b.rom.empty());
+    }
+    {
+        wiz::CwizPreprocessInfo info = wiz::preprocess_cwiz_info(
+            "#for 580\n#patch cwreloc1 addf4table\n#slot 2\nvoid main() { }\n",
+            "t.cwiz", "cwreloc1");
+        check("#patch parses a target and a flag on one line",
+              info.patch_target == "cwreloc1" && info.patch_add_f4_table &&
+                  info.slot == 2,
+              info.patch_target);
+        info = wiz::preprocess_cwiz_info(
+            "#for 580\n#patch cwreloc1\n#patch addf4table\nvoid main() { }\n",
+            "t.cwiz", "cwreloc1");
+        check("#patch tokens also work on separate lines",
+              info.patch_target == "cwreloc1" && info.patch_add_f4_table,
+              info.patch_target);
+        wiz::BuildResult b = wiz::build_cwiz(
+            "#for 580\n#patch cwreloc1 addf4table\nvoid main() { }\n", "cwreloc1", "t.cwiz");
+        check("#patch reaches BuildResult",
+              b.patch_target == "cwreloc1" && b.patch_add_f4_table && !b.rom.empty());
+        PpErr e = pp_error("#patch wibble\nvoid main() { }", "#patch: unknown token 'wibble'");
+        check("#patch rejects an unknown token", e.ok, e.msg);
     }
     {
         PpErr e = pp_error("#org 0x25000\nint a;", "#org is only meaningful");

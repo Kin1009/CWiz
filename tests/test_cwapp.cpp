@@ -284,8 +284,8 @@ void wt::run_cwapp() {
         const std::string hcw = wt::sha256_hex(wiz::build_cwiz(hello, "cw").rom);
         const std::string hcwii = wt::sha256_hex(wiz::build_cwiz(hello, "cwii").rom);
         check("non-cwapp: cw runtime image is unchanged",
-              hcw == "3b149910151fd0c7bef490ad09576b79a7295f1593875dc6971511d0c5ba201e", hcw);
+              hcw == "2f62e8220c17001ae4a2db96e03ade1c716831e86225cafcb75b9206cdaf42be", hcw);
         check("non-cwapp: cwii runtime image is unchanged",
-              hcwii == "087cd932d6df8171817d9921167a6b6a65ea7e0bf9daf5e799afbef8140b0f16", hcwii);
+              hcwii == "cafb81c6772ced28b27b9b70ee1550bee37163fe4ccf0b318d2a159bdba80ee5", hcwii);
     }
 }

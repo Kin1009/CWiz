@@ -114,9 +114,13 @@ int main(int argc, char** argv) {
                    (report.app_entry >> 16) & 0xFFFF, report.app_entry & 0xFFFF)
                    .c_str(),
                stdout);
-    if (report.slot >= 1 && report.slot <= 12) {
-        std::fputs(fmt("    slot %c keeps its icon and name; selecting it runs the program.\n",
-                       "123456789ABC"[report.slot - 1])
+    auto is_cy23d = [](const std::vector<uint8_t>& r){ return r.size()>=0x40000 && r[0x3FFEE]== 'C' && r[0x3FFEE + 1]=='Y' && r[0x3FFEE + 3]=='2' && r[0x3FFEE + 4]=='3'; };
+    int legacy_slots = is_cy23d(report.rom) ? 14 : 12;
+    if (report.slot >= 1 && report.slot <= legacy_slots) {
+        const std::string key = slot_key_label(report.slot);
+        std::fputs(fmt("    slot %c (key %s) keeps its icon and name; selecting it runs the program.\n",
+                       key.empty() ? '?' : key[0],
+                       key.empty() ? "-" : key.c_str())
                        .c_str(),
                    stdout);
     } else {

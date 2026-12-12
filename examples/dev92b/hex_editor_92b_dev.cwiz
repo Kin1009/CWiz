@@ -1,0 +1,604 @@
+#for 880
+// ============================================================================
+// DEV fork — fx-92B Secondaire (CWII / hw_class_wiz_ii, ML620909 nX-U8/100).
+// Forked from /Volumes/Code/Wiz/examples/cwapplink/hex_editor_580_patch.cwiz.
+// The CY-23D original is a #cwapp built with #patch cwreloc1 / #slot 2 and an
+// nX-U16 ROP pivot. None of that applies here: this is a plain, flat CWII
+// program image with CWII (880) scan codes and a U8-safe feature set.
+// Build: wizc --target 880 -o hex_editor_92b_dev.bin hex_editor_92b_dev.cwiz
+// ============================================================================
+// CWII text grid: 6×8 px cell, 192×64. Layout: 8 bytes/row, 4 data rows.
+// y=r*8, addr x=0, hex bytes x=30+n*18; status at y=32.
+// Keys use the 880/CWII key map from compiler/src/wiz.cpp KEY_CONSTS and
+// docs/API.md ("880 / cwii" section), NOT the CY-23D CW map.
+// ============================================================================
+char line1[24];
+char line2[24];
+char line3[24];
+char line4[24];
+char addr1[6];
+char addr2[6];
+char addr3[6];
+char addr4[6];
+char status[5];
+char nib[3];
+char cellbuf[3];
+/* Addresses stored biased: encoded = raw XOR 0x8000. */
+int addr = -32768;
+int selection = 0;
+int nibble = -1;
+int k;
+int lastk = -1;
+int v;
+char jumpbuf[5];
+int jumpto;
+int jcount;
+int jagain;
+int prevSel;
+int prevAddr;
+int prevNibble;
+int wroteFlag;
+int fullFlag;
+int writtenRow;
+int exitFlag = 0;   // set by OPTN item 2; main() returns for a clean CWII exit
+/* Injection mode (option 4). injAddr is a plain decoded address, the same
+ * value passed to peek()/poke() by the editor; injCount counts hex digits
+ * typed since entering the mode or completing a write. */
+int injectMode = 0;
+int injAddr = 0;
+int injValue = 0;
+int injCount = 0;
+char injAddrHex[5];
+char injValHex[3];
+int print_ram(int x, int y, char *s) {
+    print(x, y, s);
+    return x;
+}
+char *int_to_hex(int value, char *out, int digits) {
+    if (digits < 1) { digits = 1; }
+    if (digits > 4) { digits = 4; }
+    int i = 0;
+    while (i < digits) {
+        int shift = (digits - 1 - i) * 4;
+        int n = (value >> shift) & 0xF;
+        out[i] = (char)(n < 10 ? 48 + n : 65 + n - 10);
+        i = i + 1;
+    }
+    out[digits] = 0;
+    return out;
+}
+int addrDecode(int encoded) {
+    return encoded ^ -32768;
+}
+// Table lookup replaces the per-numeric branch chain: one indexed ROM read
+// per nibble instead of CMP/branch/add for each digit.
+rom8 char hexdigits[16] = "0123456789ABCDEF";
+void addrToHex(int encoded, char *out) {
+    int av = addrDecode(encoded);
+    out[0] = hexdigits[(av >> 12) & 15];
+    out[1] = hexdigits[(av >> 8) & 15];
+    out[2] = hexdigits[(av >> 4) & 15];
+    out[3] = hexdigits[av & 15];
+    out[4] = 0;
+}
+int hexCharValue(char c) {
+    if (c >= '0' && c <= '9') { return c - '0'; }
+    if (c >= 'A' && c <= 'F') { return c - 'A' + 10; }
+    return 0;
+}
+// ---------------------------------------------------------------------------
+// Injection mode (option 4). The editor's encoded `addr`/`selection` are left
+// untouched: injAddr starts at the current cursor and is a plain 16-bit
+// address. injCount: 0..3 = address digits, 4..5 = value digits, 4 = ready for
+// the next value (after a write or an address move).
+// ---------------------------------------------------------------------------
+void injShowAddr() {
+    addrToHex(injAddr ^ -32768, injAddrHex);
+}
+void injShowValue() {
+    int_to_hex(injValue, injValHex, 2);
+}
+void injLoadValue() {
+    injValue = peek(injAddr) & 255;
+    injShowValue();
+}
+void injParseAddr() {
+    int result = 0;
+    int i = 0;
+    while (i < 4) {
+        result = result * 16 + hexCharValue(injAddrHex[i]);
+        i = i + 1;
+    }
+    injAddr = result;
+}
+void injParseValue() {
+    injValue = hexCharValue(injValHex[0]) * 16 + hexCharValue(injValHex[1]);
+}
+void injEnter() {
+    injectMode = 1;
+    injAddr = addrDecode(addr + selection);
+    injCount = 4;               // type value digits immediately; left/right changes address
+    injShowAddr();
+    injLoadValue();
+}
+void injStepForward() {
+    // 0xFFFF is -1 as a signed 16-bit int: clamp instead of wrapping to 0000.
+    if (injAddr != -1) { injAddr = injAddr + 1; }
+    injShowAddr();               // keep the Address line in sync with injAddr
+}
+void injStepBack() {
+    if (injAddr != 0) { injAddr = injAddr - 1; }
+    injShowAddr();
+}
+void injDigit(int d) {
+    if (injCount < 4) {
+        int i = 0;
+        if (injCount == 0) {
+            while (i < 4) { injAddrHex[i] = '0'; i = i + 1; }
+        }
+        i = 0;
+        while (i < 3) { injAddrHex[i] = injAddrHex[i + 1]; i = i + 1; }
+        injAddrHex[3] = hexdigits[d];
+        injParseAddr();
+        injLoadValue();
+        injCount = injCount + 1;
+    } else {
+        if (injCount == 4) {
+            injValHex[0] = '0';
+            injValHex[1] = '0';
+        }
+        injValHex[0] = injValHex[1];
+        injValHex[1] = hexdigits[d];
+        injParseValue();
+        injCount = injCount + 1;
+        if (injCount >= 6) {
+            poke(injAddr, injValue);      // real byte write
+            injStepForward();             // then auto-increment the address
+            injLoadValue();               // show byte at the new address
+            injCount = 4;                 // reset for the next value
+        }
+    }
+}
+void injBackspace() {
+    if (injCount > 4) {
+        injValHex[1] = injValHex[0];
+        injValHex[0] = '0';
+        injParseValue();
+        injCount = injCount - 1;
+    } else if (injCount > 0) {
+        injAddrHex[3] = injAddrHex[2];
+        injAddrHex[2] = injAddrHex[1];
+        injAddrHex[1] = injAddrHex[0];
+        injAddrHex[0] = '0';
+        injParseAddr();
+        injLoadValue();
+        injCount = injCount - 1;
+    }
+}
+void injMoveLeft() {
+    injStepBack();
+    injLoadValue();
+    injCount = 4;
+}
+void injMoveRight() {
+    injStepForward();
+    injLoadValue();
+    injCount = 4;
+}
+void injValueUp() {
+    injValue = (injValue + 1) & 255;
+    injShowValue();
+}
+void injValueDown() {
+    injValue = (injValue + 255) & 255;
+    injShowValue();
+}
+// Parse the typed hex digits into the plain (decoded) address. The old
+// version returned an encoded value whose high digit was XOR-adjusted; for
+// addresses >= 0x8000 that dropped the low digits (E9E0 became E000).
+int jumpdigits[4];
+int parseJumpDigits(int count) {
+    int result = 0;
+    int i = 0;
+    while (i < 4) {
+        int d = 0;
+        if (i < count) { d = jumpdigits[i]; }
+        result = result * 16 + d;
+        i = i + 1;
+    }
+    return result;
+}
+void readHex(int base, char *buf) {
+    int a = addrDecode(base);
+    int i = 0;
+    while (i < 8) {
+        int b = peek(a + i);
+        buf[i * 3 + 0] = hexdigits[(b >> 4) & 15];
+        buf[i * 3 + 1] = hexdigits[b & 15];
+        buf[i * 3 + 2] = 32;
+        i = i + 1;
+    }
+    buf[23] = 0;
+}
+void updateAllLines(int base) {
+    readHex(base, line1);
+    readHex(base + 8, line2);
+    readHex(base + 16, line3);
+    readHex(base + 24, line4);
+    addrToHex(base, addr1);
+    addrToHex(base + 8, addr2);
+    addrToHex(base + 16, addr3);
+    addrToHex(base + 24, addr4);
+}
+/* fx-92B / CWII hex digits (880 key map, compiler KEY_CONSTS).
+ * A=x 0x3B(59), B=frac 0x33(51), C=sqrt 0x2B(43), D=x^t 0x23(35),
+ * E=x^2 0x1B(27), F=; 0x13(19). Numeric keys are shared with the CW map. */
+int keyToHex(int code) {
+    if (code == 11) { return 0; }  // K_0
+    if (code == 63) { return 1; }  // K_1
+    if (code == 55) { return 2; }  // K_2
+    if (code == 47) { return 3; }  // K_3
+    if (code == 62) { return 4; }  // K_4
+    if (code == 54) { return 5; }  // K_5
+    if (code == 46) { return 6; }  // K_6
+    if (code == 61) { return 7; }  // K_7
+    if (code == 53) { return 8; }  // K_8
+    if (code == 45) { return 9; }  // K_9
+    if (code == 59) { return 10; }  // A: K_X
+    if (code == 51) { return 11; }  // B: K_FRAC
+    if (code == 43) { return 12; }  // C: K_SQRT
+    if (code == 35) { return 13; }  // D: K_POWER (x^t)
+    if (code == 27) { return 14; }  // E: K_SQUARED (x^2)
+    if (code == 19) { return 15; }  // F: K_LOGAB position = ';' on fx-92B
+    return -1;
+}
+// 880 / CWII scan indices (KEY_CONSTS). Note these differ from CY-23D:
+// UP=32 (CW RIGHT), DOWN=34, RIGHT=25 (CW INTEGRAL), AC=29 (CW x^n),
+// MENU/HOME=48 (CW ALPHA), SETTINGS/OPTN=57 (shared).
+int isUp(int c) { return c == 32; }      // K_UP 0x20
+int isDown(int c) { return c == 34; }    // K_DOWN 0x22
+int isLeft(int c) { return c == 41; }    // K_LEFT 0x29
+int isRight(int c) { return c == 25; }   // K_RIGHT 0x19
+int isAC(int c) { return c == 29; }                // K_AC 0x1D
+int isEXE(int c) { return c == 15; }                // K_EXE
+int isDEL(int c) { return c == 37; }                // K_DEL
+int isOPTN(int c) { return c == 57; }               // K_SETTINGS 0x39 (OPTN)
+int isMENU(int c) { return c == 48; }               // K_HOME 0x30 (clean exit)
+// Scroll regenerates the four rows directly from the new base address. The
+// old version shuffled 12 line buffers with memcpy before formatting one new
+// row; that was the slowest path in the editor.
+// `addr` is stored XOR 0x8000 so negative C ints round-trip. Do all bound
+// checks and arithmetic in decoded address space to avoid signed surprises.
+void scrollUp() {
+    int cur = addrDecode(addr);
+    if (cur < 8) { return; }
+    addr = (cur - 8) ^ -32768;
+    updateAllLines(addr);
+}
+void scrollDown() {
+    int cur = addrDecode(addr);
+    if (cur > 32704) { return; }   // last legal base is 0xFFC8
+    addr = (cur + 8) ^ -32768;
+    updateAllLines(addr);
+}
+void updateRow(int row) {
+    readHex(addr + row * 8, lineFor(row));
+}
+void moveLeft() {
+    if (selection > 0) { selection = selection - 1; }
+    else if (addrDecode(addr) >= 8) { scrollUp(); selection = 7; }
+}
+void moveRight() {
+    if (selection < 31) { selection = selection + 1; }
+    else { scrollDown(); selection = 24; }
+}
+void moveUp() {
+    if (selection >= 8) { selection = selection - 8; }
+    else { scrollUp(); }
+}
+void moveDown() {
+    if (selection < 24) { selection = selection + 8; }
+    else { scrollDown(); }
+}
+void advanceAfterWrite() {
+    if (selection < 31) { selection = selection + 1; }
+    else { scrollDown(); selection = 24; }
+}
+char *addrFor(int row) {
+    if (row == 0) { return addr1; }
+    if (row == 1) { return addr2; }
+    if (row == 2) { return addr3; }
+    return addr4;
+}
+void drawScreen() {
+    int r = 0;
+    while (r < 4) {
+        print_ram(0, r * 8, addrFor(r));
+        print_ram(30, r * 8, lineFor(r));
+        r = r + 1;
+    }
+    drawSelection();
+    drawStatus();
+}
+// Injection UI is deliberately separate from the 4-row hex table: exactly
+// two lines, with the hex fields appended after the labels (9*6=54, 7*6=42).
+void drawInjectionScreen() {
+    clear();
+    print_ram(0, 0, "Address: ");
+    print_ram(54, 0, injAddrHex);
+    print_ram(0, 8, "Value: ");
+    print_ram(42, 8, injValHex);
+    if (injCount == 4 || injCount == 5) { print_ram(54, 8, "_"); }
+}
+void drawCurrentScreen() {
+    if (injectMode) { drawInjectionScreen(); }
+    else { drawScreen(); }
+}
+// Inverse-video the selected byte: paint the cell black, then draw the same
+// two hex digits in white from the font bits. Doing it at glyph level (instead
+// of invert_rect over already-rendered pixels) keeps the glyphs aligned and
+// legible. Callers redraw the affected rows first, so moving out clears it.
+void invGlyph(int x, int y, int c) {
+    if (c < 32 || c > 126) { c = 63; }
+    int base = (c - 32) * 8;
+    int r = 0;
+    while (r < 8) {
+        int bits = _font[base + r];
+        int k = 0;
+        while (k < 6) {
+            pixel(x + k, y + r, (bits & 128) == 0);
+            bits = bits + bits;
+            k = k + 1;
+        }
+        r = r + 1;
+    }
+}
+char *lineFor(int row) {
+    if (row == 0) { return line1; }
+    if (row == 1) { return line2; }
+    if (row == 2) { return line3; }
+    if (row == 3) { return line4; }
+    return line4;
+}
+// Restore the two digits of a previously selected cell to normal video.
+// Much cheaper than clearing and repainting the entire 192-pixel row.
+void restoreSelection(int sel) {
+    int row = sel / 8;
+    int col = (sel % 8) * 3;
+    char *ln = lineFor(row);
+    cellbuf[0] = ln[col];
+    cellbuf[1] = ln[col + 1];
+    cellbuf[2] = 0;
+    print_ram(30 + (sel % 8) * 18, row * 8, cellbuf);
+}
+void drawSelection() {
+    int row = selection / 8;
+    int col = (selection % 8) * 3;
+    char *ln = lineFor(row);
+    int x = 30 + (selection % 8) * 18;
+    int y = row * 8;
+    int j = 0;
+    // invGlyph writes every pixel of both 6x8 cells; _hspan paints the same
+    // white block as the old clear_rect(x,y,12,8,1) but ~100x cheaper.
+    while (j < 8) { _hspan(x, x + 12, y + j, 1); j = j + 1; }
+    invGlyph(x, y, ln[col]);
+    invGlyph(x + 6, y, ln[col + 1]);
+}
+void clearSpanRow(int x, int w, int y) {
+    int j = 0;
+    while (j < 8) { _hspan(x, x + w, y + j, 0); j = j + 1; }
+}
+void drawStatus() {
+    // Every printed glyph cell is fully rewritten by the font renderer; only
+    // the optional nibble digit can disappear, so clear just that cell.
+    if (nibble < 0) { clearSpanRow(66, 6, 32); }
+    print_ram(0, 32, "pos:");
+    addrToHex(addr + selection, status);
+    print_ram(30, 32, status);
+    if (nibble >= 0) {
+        int_to_hex(nibble, nib, 1);
+        print_ram(66, 32, nib);
+    }
+}
+void drawRow(int row) {
+    int y = row * 8;
+    clearSpanRow(0, 192, y);
+    print_ram(0, y, addrFor(row));
+    print_ram(30, y, lineFor(row));
+}
+// EXECUTE ROP — DISABLED ON CWII (decision documented in DEV92B_PORT.md).
+// The CY-23D launcher relies on ropPivot(), an nX-U16/100 (ML620906) firmware
+// patch gadget: MOV R14,#D4 / MOV R15,#E9 / MOV SP,ER14 / POP PC at a verified
+// ROM address (0x1375C in the CY-23D build), plus 4-byte ROP words and U16
+// gadget addresses. The fx-92B is CWII / nX-U8/100 with a different CPU core,
+// a different RAM/ROM map, no cwapp relocation, and no verified U8 pivot or
+// gadget chain. No CWII equivalent was verified, so option 3 is inert rather
+// than shipping an untested stack pivot. Injection mode (option 4) still
+// performs real peek()/poke() byte writes, which is the useful primitive here.
+void optnMenu() {
+    jagain = 1;
+    while (jagain) {
+        jagain = 0;
+        clear();
+        print_ram(0, 0, "1. Jump to ...");
+        print_ram(0, 8, "2. Exit");
+        print_ram(0, 16, "3. ROP: n/a CWII");
+        if (injectMode) { print_ram(0, 24, "4. Normal mode"); }
+        else { print_ram(0, 24, "4. Injection mode"); }
+        print_ram(0, 32, "AC: back");
+        render();
+        while (key() != -1) {}
+        lastk = -1;
+        k = -1;
+        while (!isAC(k) && k != K_1 && k != K_2 && k != K_4) {
+            k = key();
+            if (k == lastk) { k = -1; }
+            else { lastk = k; }
+            delay_ms(10);
+        }
+        if (isAC(k)) { return; }
+        if (k == K_2) { exitFlag = 1; return; } // clean exit from main()
+        // K_3 is deliberately ignored: the CY-23D ROP pivot is U16-only.
+        if (k == K_4) {
+            if (injectMode) { injectMode = 0; }
+            else { injEnter(); }
+            return;                       // main redraws the new mode cleanly
+        }
+        while (key() != -1) {}
+        lastk = -1;
+        jumpto = 0;
+        jcount = 0;
+        jumpdigits[0] = 0; jumpdigits[1] = 0;
+        jumpdigits[2] = 0; jumpdigits[3] = 0;
+        jumpbuf[0] = 0;
+        clear();
+        print_ram(0, 0, "Where? (4 hex)");
+        print_ram(0, 8, "0x");
+        render();
+        while (jcount < 4) {
+            k = key();
+            if (k != lastk) {
+                lastk = k;
+                if (k != -1) {
+                    if (isAC(k)) { return; }
+                    else if (isDEL(k)) {
+                        if (jcount > 0) {
+                            jcount = jcount - 1;
+                            jumpbuf[jcount] = 0;
+                            jumpdigits[jcount] = 0;
+                            jumpto = parseJumpDigits(jcount);
+                            clear_rect(18, 8, 60, 8);
+                            print_ram(18, 8, jumpbuf);
+                        }
+                    }
+                    else {
+                        v = keyToHex(k);
+                        if (v >= 0 && v < 16) {
+                            jumpdigits[jcount] = v;
+                            jumpbuf[jcount] = (char)(v < 10 ? 48 + v : 65 + v - 10);
+                            jcount = jcount + 1;
+                            jumpbuf[jcount] = 0;
+                            jumpto = parseJumpDigits(jcount);
+                            clear_rect(18, 8, 60, 8);
+                            print_ram(18, 8, jumpbuf);
+                            render();
+                        }
+                    }
+                }
+            }
+            delay_ms(10);
+        }
+        if (jumpto > 0xFFC8) {
+            clear();
+            print_ram(0, 0, "Invalid address.");
+            print_ram(0, 16, "0000 - FFC8");
+            render();
+            delay_ms(500);
+            jagain = 1;
+        }
+    }
+    int target = jumpto;
+    selection = target & 7;
+    addr = (target - selection) ^ -32768;
+    nibble = -1;
+    updateAllLines(addr);
+    lastk = -1;
+}
+// Injection-mode key dispatch. State changes only; main() does one clean
+// clear + drawCurrentScreen() + render via fullFlag.
+void injectKey(int k) {
+    if (isOPTN(k)) { optnMenu(); }
+    else if (isAC(k)) { injectMode = 0; }   // AC returns to the normal editor
+    else if (isLeft(k)) { injMoveLeft(); }
+    else if (isRight(k)) { injMoveRight(); }
+    else if (isUp(k)) { injValueUp(); }
+    else if (isDown(k)) { injValueDown(); }
+    else if (isDEL(k)) { injBackspace(); }
+    else {
+        v = keyToHex(k);
+        if (v >= 0) { injDigit(v); }
+    }
+    fullFlag = 1;
+}
+void writeNibble(int value) {
+    if (nibble < 0) { nibble = value; return; }
+    poke(addrDecode(addr + selection), nibble * 16 + value);
+    nibble = -1;
+    wroteFlag = 1;
+    writtenRow = selection / 8;
+    updateRow(selection / 8);
+    advanceAfterWrite();
+}
+// No firmware menu state to restore: CWII runs as a plain flat program.
+void main() {
+    clear();
+    print_ram(0, 0, "Hex Editor 92B DEV");
+    print_ram(0, 8, "CWII U8 4-row/hex");
+    print_ram(0, 16, "press any key");
+    render();
+    while (key() == -1) {}
+    while (key() != -1) {}
+    clear();
+    updateAllLines(addr);
+    drawCurrentScreen();
+    render();
+    while (1) {
+        k = key();
+        if (k != lastk) {
+            lastk = k;
+            if (k != -1) {
+                if (isMENU(k)) { exitFlag = 1; }   // HOME = clean exit
+                if (exitFlag) {
+                    clear();
+                    print_ram(0, 0, "Bye");
+                    render();
+                    return;                        // boot template halts cleanly
+                }
+                if (injectMode) {
+                    injectKey(k);
+                }
+                else {
+                    prevSel = selection;
+                    prevAddr = addr;
+                    prevNibble = nibble;
+                    wroteFlag = 0;
+                    fullFlag = 0;
+                    if (isUp(k)) { moveUp(); }
+                    else if (isDown(k)) { moveDown(); }
+                    else if (isLeft(k)) { moveLeft(); }
+                    else if (isRight(k)) { moveRight(); }
+                    else if (isOPTN(k)) { optnMenu(); fullFlag = 1; }
+                    else if (isAC(k)) { nibble = -1; }
+                    else {
+                        v = keyToHex(k);
+                        if (v >= 0) { writeNibble(v); }
+                    }
+                }
+                if (fullFlag || addr != prevAddr) {
+                    clear();
+                    drawCurrentScreen();
+                    render();
+                }
+                else if (wroteFlag) {
+                    // updateRow() refreshed the line buffer; repaint only
+                    // that row, then re-apply the mark and status.
+                    drawRow(writtenRow);
+                    drawSelection();
+                    drawStatus();
+                    render();
+                }
+                else if (selection != prevSel || nibble != prevNibble) {
+                    if (selection != prevSel) {
+                        // Restore just the old cell instead of clearing and
+                        // repainting a whole 192-pixel row.
+                        restoreSelection(prevSel);
+                        drawSelection();
+                    }
+                    drawStatus();
+                    render();
+                }
+            }
+        }
+        delay_ms(10);
+    }
+}

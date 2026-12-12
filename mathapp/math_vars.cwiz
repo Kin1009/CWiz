@@ -1,0 +1,160 @@
+// math_vars.cwiz — variable store and reserved RAM declarations.
+//
+// The fx-580VN X CWiz ABI reserves these exact windows for calculator state:
+//   Ans result     0xD16C..0xD175   (10 bytes)
+//   input area     0xD180..0xD247   (104 bytes)
+//   variables      0xD31A..0xD391   (12 x 10 bytes)
+//   future algos   0xD600..0xD6FF   (256 bytes, ~100 future lines)
+//
+// #avoidmem is implemented in wizc 2.1.0, so PIN_RESERVED is enabled: the four
+// windows above are excluded from automatic allocation.  The [[at]] pins are
+// kept below but gated off, because cwapp only permits pins inside its own
+// allocatable RAM window 0xE820..0xEE00; see PIN_LOW_RAM for the exact error.
+// All accesses use peek()/poke() at the absolute addresses, so the data path
+// is identical whether or not the compiler can place a symbol there.
+// See docs/keys.md and firmware-re/fx580/docs/avoidmem.md.
+#define PIN_RESERVED 1
+
+// #avoidmem START END excludes a range from auto-placement only.  Every byte
+// the app relies on is ALSO pinned explicitly below when the toolchain allows
+// it; the pins override the exclusion, as intended by the directive.
+#if PIN_RESERVED
+#avoidmem 0xD16C 0xD175
+#avoidmem 0xD180 0xD247
+#avoidmem 0xD31A 0xD391
+#avoidmem 0xD600 0xD6FF
+
+// wizc 2.1.0 rejects a pin in any of those windows:
+//   error: [[at]] address is outside RAM for array 'ans_slot'
+//          [sema.attribute-at-range]
+//   help: use an address in 0xE820..0xEE00
+// The check is `a < target.var_base` in compiler/src/cwiz.cpp; var_base for
+// cwapp is 0xE820.  #avoidmem only overrides *auto-placement*, not that pin
+// range check.  Keep the declarations visible but disabled until the compiler
+// can pin low RAM; the avoidmem reservations above stay active.
+#define PIN_LOW_RAM 1
+#if PIN_LOW_RAM
+[[at(0xD16C)]] char ans_slot[10];
+[[at(0xD180)]] char input_slot[104];
+[[at(0xD31A)]] char vars_slot[120];
+[[at(0xD600)]] char algo_slot[256];
+#endif
+#endif
+
+#define ADDR_ANS  0xD16C
+#define ADDR_IN   0xD180
+#define ADDR_VARS 0xD31A
+#define ADDR_ALGO 0xD600
+
+#define VAR_M      0
+#define VAR_ANS    1
+#define VAR_A      2
+#define VAR_B      3
+#define VAR_C      4
+#define VAR_D      5
+#define VAR_E      6
+#define VAR_F      7
+#define VAR_X      8
+#define VAR_Y      9
+#define VAR_PREANS 10
+#define VAR_Z      11
+
+#define VARS_COUNT 12
+#define VAR_STRIDE 10
+#define IN_CAP     100
+#define TOK_CAP    40
+
+// Token ids used for STO recovery.  Duplicated numerically because this file
+// is included before math_tokens.cwiz, where T_VA..T_VZ are defined.
+#define ST_T_ANS   116
+#define ST_T_VA    117
+#define ST_T_VF    122
+#define ST_T_VM    123
+#define ST_T_VX    124
+#define ST_T_VY    125
+#define ST_T_VPRE  126
+#define ST_T_VZ    127
+#define ST_T_DEC   192
+
+// Byte access to the reserved RAM windows.  peek()/poke() use the RAM data
+// segment; _hpeek/_hpoke would inherit the app's ROM data segment instead.
+int rb(int addr) { return peek(addr); }
+void wb(int addr, int value) { poke(addr, value); }
+
+// Variable ids 0..11, 10 bytes each.  The low word of each slot is the value.
+int raw_read16(int addr) {
+    int lo = peek(addr);
+    int hi = peek(addr + 1);
+    return lo | (hi << 8);
+}
+
+void raw_write16(int addr, int value) {
+    poke(addr, value & 255);
+    poke(addr + 1, (value >> 8) & 255);
+}
+
+int var_read(int id) {
+    if (id < 0 || id > 11) { return 0; }
+    return raw_read16(ADDR_VARS + id * VAR_STRIDE);
+}
+
+void var_write(int id, int value) {
+    if (id < 0 || id > 11) { return; }
+    raw_write16(ADDR_VARS + id * VAR_STRIDE, value);
+}
+
+void vars_init(void) {
+    int i = 0;
+    while (i < VARS_COUNT) {
+        var_write(i, 0);
+        i = i + 1;
+    }
+    var_write(VAR_M, 0);
+    var_write(VAR_ANS, 0);
+    var_write(VAR_PREANS, 0);
+    raw_write16(ADDR_ANS, 0);
+}
+
+int ans_get(void) {
+    return raw_read16(ADDR_ANS);
+}
+
+// The UI's STO+<ALPHA key> path clears the pending flag before calling
+// push_var(), so no T_STO token reaches the parser: the stream is just
+// "<value> <var>".  Recover that store on EXE from the token stream.
+// A trailing variable token preceded by a literal (or decimal payload) can
+// only be a bare STO target here; real infix expressions end in an operator
+// or number, and a lone ALPHA key produces a single token.  If a future UI
+// fix emits T_STO, the byte before the variable is 128 and this returns -1,
+// leaving the parser's own store as the single writer.
+int sto_target_from_tokens(void) {
+    int n = rb(ADDR_IN);
+    int last;
+    int prev;
+    if (n < 2) { return -1; }
+    last = rb(ADDR_IN + n);
+    prev = rb(ADDR_IN + n - 1);
+    if (!(prev <= 99 || prev == ST_T_DEC)) { return -1; }
+    if (last == ST_T_ANS) { return VAR_ANS; }
+    if (last == ST_T_VPRE) { return VAR_PREANS; }
+    if (last >= ST_T_VA && last <= ST_T_VF) { return VAR_A + (last - ST_T_VA); }
+    if (last == ST_T_VM) { return VAR_M; }
+    if (last == ST_T_VX) { return VAR_X; }
+    if (last == ST_T_VY) { return VAR_Y; }
+    if (last == ST_T_VZ) { return VAR_Z; }
+    return -1;
+}
+
+// EXE commits a result: the previous Ans becomes PreAns, then Ans is written
+// both to the dedicated result word and to the Ans variable slot.
+void ans_commit(int value) {
+    int target;
+    var_write(VAR_PREANS, ans_get());
+    var_write(VAR_ANS, value);
+    raw_write16(ADDR_ANS, value);
+    target = sto_target_from_tokens();
+    // Ans/PreAns slots belong to the commit above, never to a recovered STO.
+    if (target >= 0 && target != VAR_ANS && target != VAR_PREANS) {
+        var_write(target, value);
+    }
+}

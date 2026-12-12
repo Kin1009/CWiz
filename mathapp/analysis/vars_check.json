@@ -1,0 +1,83 @@
+{
+  "task": "math_vars.cwiz variable storage and reserved-RAM pins",
+  "date": "2026-11-26",
+  "source_owned": "/Volumes/Code/Wiz/mathapp/math_vars.cwiz",
+  "root_cause": {
+    "symptom": "9 STO (-) EXE made Ans 9.00 but A at 0xD32E stayed 0; RECALL showed A=0.00.",
+    "cause": "The UI STO path in main.cwiz clears sto_pending before calling push_var(), so no T_STO token is emitted. The token stream was [9, T_VA] and math_parser.cwiz never called var_write(). var_write()/peek()/poke() themselves were already correct: Ans and PreAns slots were written on every EXE.",
+    "fix": "math_vars.cwiz now recovers a bare trailing STO target from the token stream in ans_commit(): a trailing variable token preceded by a literal or decimal payload maps to the matching variable id and stores the just-committed value. Ans/PreAns ids are excluded so EXE commit semantics remain authoritative. If a future UI fix emits T_STO, the preceding byte is 128 and the recovery returns -1, leaving the parser as the only writer."
+  },
+  "compile": {
+    "command": "wizc --cwapp -o /Users/kin/Desktop/Wiz/temp/varsfix/check.bin /Volumes/Code/Wiz/mathapp/main.cwiz",
+    "compiler": "/usr/local/bin/wizc -> /Users/kin/Desktop/Wiz/build/wizc, version 2.1.0",
+    "result": "success, exit 0; one pre-existing icon warning; ROM 262144 bytes; 27 variables; listing check.asm",
+    "rom_sha256_note": "ROM was emitted to scratch only; no ROM or build/ output in the repository was modified."
+  },
+  "address_map": {
+    "encoding": "Values are 16-bit little-endian centi-units (900 = 9.00).",
+    "ans_word": "0xD16C..0xD175 (10 bytes; low word verified at 0xD16C)",
+    "input": "0xD180..0xD247 (104 bytes; count at 0xD180, tokens from 0xD181)",
+    "vars": "0xD31A..0xD391 (12 slots x 10 bytes, ids 0..11)",
+    "algo": "0xD600..0xD6FF (256 bytes, reserved only, no runtime access)",
+    "slots": [
+      {"id": 0, "name": "M", "address": "0xD31A"},
+      {"id": 1, "name": "Ans", "address": "0xD324"},
+      {"id": 2, "name": "A", "address": "0xD32E"},
+      {"id": 3, "name": "B", "address": "0xD338"},
+      {"id": 4, "name": "C", "address": "0xD342"},
+      {"id": 5, "name": "D", "address": "0xD34C"},
+      {"id": 6, "name": "E", "address": "0xD356"},
+      {"id": 7, "name": "F", "address": "0xD360"},
+      {"id": 8, "name": "x", "address": "0xD36A"},
+      {"id": 9, "name": "y", "address": "0xD374"},
+      {"id": 10, "name": "PreAns", "address": "0xD37E"},
+      {"id": 11, "name": "z", "address": "0xD388"}
+    ]
+  },
+  "emulator_verification": {
+    "method": "Headless CasioEmuMsvc + casioctl, slot 13 launched via SIN shortcut; raw KI/KO key presses; RAM read through the debugger read command. Scratch harness /Users/kin/Desktop/Wiz/temp/varsfix/drive_vars.py (deleted after verification).",
+    "launched": true,
+    "key_case": "9, STO, NEG, EXE (the (-) key carries the ALPHA A legend)",
+    "observed_token_stream_at_0xD180": "02 09 75 (count 2: 9 then T_VA=0x75); no T_STO token, confirming the diagnosed cause",
+    "observed_after_required_case": {
+      "0xD16C_ans_word": 900,
+      "0xD324_Ans_var": 900,
+      "0xD32E_A_var": 900,
+      "0xD37E_PreAns_var": 0
+    },
+    "final_state_after_all_store_tests": {
+      "keys": "9 STO A EXE; 2 STO B EXE; 3 STO C EXE; 4 STO D EXE; 5 STO E EXE; 6 STO F EXE; 7 STO x EXE; 8 STO y EXE; 1 STO M EXE; 1+1 EXE EXE; 2+A EXE; 9.5 STO z EXE",
+      "expected": {"M": 100, "Ans": 950, "A": 900, "B": 200, "C": 300, "D": 400, "E": 500, "F": 600, "x": 700, "y": 800, "PreAns": 200, "z": 950, "ans_word_0xD16C": 950},
+      "actual": {"M": 100, "Ans": 950, "A": 900, "B": 200, "C": 300, "D": 400, "E": 500, "F": 600, "x": 700, "y": 800, "PreAns": 200, "z": 950, "ans_word_0xD16C": 950},
+      "all_match": true
+    },
+    "ans_commit_checks": [
+      "After 9 STO A EXE: Ans var and Ans word both 900, PreAns 0 (initial).",
+      "After 2 STO B EXE: PreAns became 900 (previous Ans), Ans became 200.",
+      "After 1+1 EXE then EXE again: Ans stayed 200, PreAns went 100 then 200 (previous Ans)."
+    ],
+    "no_false_store_check": "2 + A EXE left A at 900, so an infix variable is not treated as an STO target.",
+    "decimal_check": "9.5 STO z EXE stored 950 at 0xD388; token stream was 04 c0 09 32 7f (T_DEC, 9, 50, T_VZ).",
+    "recall_view": {
+      "trigger": "SHIFT+STO",
+      "screenshot": "scratch vars-drive/recall_view.png, sha256 720a2ad7db307a374367cf921317143c0580e7638479bfe48ec57349d628aac0",
+      "observed": "VARIABLES (SHIFT+STO) panel lists A=9.0 alongside Ans=9.0 and the other slots at 0.00.",
+      "note": "The panel renders a zero hundredths digit as a single '0' because draw_vars() in main.cwiz calls num(frac) without a leading zero pad; that formatting code is outside the owned file. The stored value at 0xD32E is exactly 900 (9.00), which is what was verified."
+    }
+  },
+  "reserved_memory_pins": {
+    "PIN_RESERVED": 1,
+    "avoidmem_active": true,
+    "avoidmem_ranges": ["0xD16C 0xD175", "0xD180 0xD247", "0xD31A 0xD391", "0xD600 0xD6FF"],
+    "avoidmem_verified": "Accepted by installed wizc 2.1.0 in the full app compile. A separate scratch probe (#avoidmem 0xE824 0xE82F plus [[at(0xE826)]]) compiled and placed a=0xE820, b=0xE822, c=0xE830, mirrored=0xE826, confirming that #avoidmem excludes auto-placement while an explicit pin overrides the exclusion.",
+    "low_ram_pins": "BLOCKED by the compiler, not by #avoidmem. PIN_LOW_RAM is 0 so the build succeeds; the four [[at]] declarations remain in math_vars.cwiz behind that flag with the exact diagnostic in a comment.",
+    "exact_error": "main.cwiz: error: [[at]] address is outside RAM for array 'ans_slot' [sema.attribute-at-range]\n   help: use an address in 0xE820..0xEE00",
+    "error_source": "compiler/src/cwiz.cpp:4486-4490 checks `a < target.var_base`; TARGET_CWAPP.var_base is 0xE820 (compiler/src/targets.cpp:24). The check runs before the avoidmem pin logic, which only exempts pins from auto-placement exclusions, not from the allocatable-RAM window.",
+    "reproduction": "Scratch probe with [[at(0xD16C)]] char ans_slot[10]; under --cwapp reproduced the same error. All four requested pins (0xD16C, 0xD180, 0xD31A, 0xD600) lie below 0xE820 and are therefore rejected by this wizc.",
+    "not_claimed": "No claim is made that a compiler-emitted symbol occupies any of the four low RAM windows; access is by absolute peek()/poke() addresses."
+  },
+  "files_changed": [
+    "/Volumes/Code/Wiz/mathapp/math_vars.cwiz",
+    "/Volumes/Code/Wiz/mathapp/analysis/vars_check.json"
+  ]
+}

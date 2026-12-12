@@ -1,0 +1,61 @@
+// KeyTest app (CY-23D mode 2) with a prompt, clean MENU exit.
+//
+// The old build held the "0018" MENU message for delay(600) -- roughly
+// 13 seconds on the ML620906 -- after a full-screen clear + a second render.
+// That looked like a frozen/glitched calculator: the stale shadow buffer was
+// then handed back to the firmware without being wiped.
+//
+// Exit is now a single E600 write followed by exit().  The firmware repaints
+// the display itself, so re-drawing "0018" in the app is redundant work and
+// was the slow part.  __cwapp_return (in the runtime) wipes/render the shadow
+// buffer before returning to the firmware, so no garbage frame is visible.
+#for 580
+#cwapp
+#slot 2
+
+int k;
+char buf[6];
+int i;
+int n;
+
+int print_ram(int x, int y, char *s) {
+    // text() uses the bank-aware string reader: ROM literals live in bank 3
+    // for a cwapp, while buf[] lives in RAM.
+    return text(x, y, s);
+}
+
+// Original firmware menu state at D000..D12B, restored on exit so the app
+// leaves the calculator exactly as it found it.
+// Restore the three menu-state bytes the cwapp changes (D0CE/D0D3/D121).
+void restoreMenuState() {
+    poke(0xD0CE, 0x26);
+    poke(0xD0D3, 0x00);
+    poke(0xD121, 0x00);
+}
+
+void main() {
+    while (1) {
+        k = key();
+        // MENU is scan index 0x18. Use the decoded key code, not a raw SFR
+        // bit test: F040 is a scanned matrix input and sampling it outside
+        // the key() scan produced random exits/reboots.
+        if (k == 24) {
+            poke(0xE600, 24);
+            restoreMenuState();
+            exit();             // clean return to the firmware menu
+        }
+        poke(0xE600, k);
+        if (k != -1) {
+            for (i = 3; i >= 0; i = i - 1) {
+                n = (k >> (i * 4)) & 15;
+                buf[3 - i] = (char)(n < 10 ? 48 + n : 65 + n - 10);
+            }
+            buf[4] = 32;
+            buf[5] = 0;
+            clear();
+            print_ram(0, 0, "KEY:");
+            print_ram(30, 0, buf);
+            render();
+        }
+    }
+}

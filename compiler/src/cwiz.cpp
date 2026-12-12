@@ -10,10 +10,12 @@
 #include <optional>
 #include <set>
 
+#include "directives.hpp"
 #include "font6x8.hpp"
 #include "font_cw.hpp"
 #include "font_cw_vn.hpp"
 #include "vn_f4.hpp"
+static bool is_cwapp_target(const std::string& n){ return n=="cwapp" || n=="cwapp_cwii"; }
 #include "prelude_shapes.hpp"
 #include "prelude_input.hpp"
 #include "prelude_heap_rtc.hpp"
@@ -2936,8 +2938,31 @@ void copy_rect(int x, int y, int w, int h, int x2, int y2) {
 }
 )CWIZ";
 
+// Keycode -> physical label table (fx-580VN X / CY-23D scan indices).
+// Public builtin: `keyLabel(k)` returns a char* label or "?" for unknown keys.
+static std::string key_label_source() {
+    const char* names[64] = {"?", "?", "?", "?", "?", "?", "?", "?", "?", "?", "?", "0", ".", "x10^", "Ans", "=", "?", "x", "ln", "tan", "M+", "OK", "?", "x^n", "MENU", "integ", "logab", "cos", "S<>D", "AC", "/", "-", "RIGHT", "DOWN", "x^n", "sin", ")", "DEL", "*", "+", "UP", "LEFT", "x^2", "x^-1", "(", "9", "6", "3", "ALPHA", "CALC", "sqrt", "DMS", "ENG", "8", "5", "2", "SHIFT", "OPTN", "frac", "(-)", "STO", "7", "4", "1"};
+    std::string s = "rom8 char _key_labels[512] = \"";
+    for (int k = 0; k < 64; k++) {
+        const char* p = names[k] ? names[k] : "?";
+        for (int i = 0; i < 8; i++) {
+            const unsigned char c = (i < 7 && p[i]) ? (unsigned char)p[i] : 0;
+            s += fmt("\\x%02x", (int)c);
+        }
+    }
+    s += "\";\n";
+    s += R"CWIZ(
+char *keyLabel(int k) {
+    if (k < 0 || k > 63) { return "?"; }
+    return _key_labels + k * 8;
+}
+)CWIZ";
+    return s;
+}
+
 static std::string prelude_source() {
-    return font_table_source() + "\n" + cw_font_table_source() + "\n" +
+    return font_table_source() + "\n" + key_label_source() + "\n" +
+           cw_font_table_source() + "\n" +
            cw_font_vn_table_source() + "\n" + vn_f4_table_source() + "\n" +
            PRELUDE_SRC + "\n" + PRELUDE_SHAPES + "\n" + PRELUDE_INPUT + "\n" +
            PRELUDE_HEAP_RTC;
@@ -2945,7 +2970,8 @@ static std::string prelude_source() {
 
 static std::string decl_name(const NodeP& d) { return d->sval; }
 
-static std::vector<NodeP> select_prelude(const NodeP& user_prog, const NodeP& prelude_prog) {
+static std::vector<NodeP> select_prelude(const NodeP& user_prog, const NodeP& prelude_prog,
+                                         bool force_f4_tables = false) {
     std::map<std::string, NodeP> by_name;
     for (auto& d : prelude_prog->list) {
         std::string n = decl_name(d);
@@ -2957,6 +2983,15 @@ static std::vector<NodeP> select_prelude(const NodeP& user_prog, const NodeP& pr
         if (!n.empty()) user_names.insert(n);
     }
     std::set<std::string> used = referenced_names(user_prog);
+    if (force_f4_tables) {
+        // `#patch addf4table`: these live in prelude_source() but are only
+        // pulled in on demand via *_cw helpers / normalizeText().  Add them as
+        // roots so a trivial program can still carry the F4xx glyph tables.
+        used.insert("_cw_font_vn");
+        used.insert("_vn_f4_cps");
+        used.insert("_vn_f4_codes");
+        used.insert("normalizeText");
+    }
     if (used.count("print")) {
         used.insert("text");
         used.insert("num");
@@ -3013,6 +3048,7 @@ static const std::map<std::string, BuiltinInfo> CW_BUILTINS = {
     {"recover", {0, 0, "recover()", 0}},
     {"reset", {0, 0, "reset()", 0}},
     {"exit", {0, 0, "exit()", 0}},
+    {"ropPivot", {1, 1, "ropPivot(addr)", 1u << 0}},
     {"render", {0, 0, "render()", 0}},
     {"renderStatus", {0, 0, "renderStatus()", 0}},
     {"ticks", {0, 0, "ticks()", 0}},
@@ -3025,6 +3061,93 @@ static const std::map<std::string, BuiltinInfo> CW_BUILTINS = {
     {"_hpoke", {2, 2, "_hpoke(addr, value)", 1u << 0}}};
 static const int PRINT_MIN = 3;
 
+// `#avoidmem START END` is left in the preprocessed text by cpre.cpp: unlike
+// the other directives it concerns RAM allocation, which needs the resolved
+// Target.  Parse it here, blank the line (line numbers must stay intact), and
+// merge overlapping/duplicate ranges into a sorted, disjoint list.
+static std::string extract_avoidmem(const std::string& src, const Target& target,
+                                    std::vector<std::pair<int, int>>& ranges) {
+    std::vector<std::string> lines = split(src, '\n');
+    bool in_block_comment = false;
+    for (size_t i = 0; i < lines.size(); i++) {
+        // cpre.cpp also ignores '#' lines inside /* ... */ comments; mirror
+        // that here so a commented-out directive cannot reserve RAM.
+        const bool commented = in_block_comment;
+        size_t cp = 0;
+        while (cp < lines[i].size()) {
+            const size_t open = lines[i].find("/*", cp);
+            const size_t close = lines[i].find("*/", cp);
+            if (open == std::string::npos && close == std::string::npos) break;
+            if (close != std::string::npos && (open == std::string::npos || close < open)) {
+                in_block_comment = false;
+                cp = close + 2;
+            } else {
+                in_block_comment = true;
+                cp = open + 2;
+            }
+        }
+        if (commented) continue;
+        const std::string t = strip(lines[i]);
+        if (t.empty() || t[0] != '#') continue;
+        const std::string body = strip(t.substr(1));
+        const std::string name = "avoidmem";
+        if (!starts_with(body, name)) continue;
+        if (body.size() > name.size() && ident_cont(body[name.size()])) continue;
+        std::string args = strip(body.substr(name.size()));
+        size_t comment = args.find("//");
+        if (comment != std::string::npos) args = rstrip(args.substr(0, comment));
+        comment = args.find('#');
+        if (comment != std::string::npos) args = rstrip(args.substr(0, comment));
+        std::vector<std::string> toks;
+        size_t p = 0;
+        while (p < args.size()) {
+            while (p < args.size() && is_space(args[p])) p++;
+            const size_t start = p;
+            while (p < args.size() && !is_space(args[p])) p++;
+            if (p > start) toks.push_back(args.substr(start, p - start));
+        }
+        const int line = (int)i + 1;
+        if (toks.size() != 2)
+            throw CwizError("#avoidmem needs exactly a start and an end address", line, 0,
+                            "write '#avoidmem 0xD000 0xD16B' (hex or decimal)",
+                            "directive.avoidmem-argument");
+        unsigned long lo = 0, hi = 0;
+        std::string err;
+        if (!parse_directive_number(toks[0], lo, err) || lo > 0xFFFFul)
+            throw CwizError("#avoidmem: bad start address '" + toks[0] + "'", line, 0,
+                            "use a 16-bit address such as 0xD000",
+                            "directive.avoidmem-argument");
+        if (!parse_directive_number(toks[1], hi, err) || hi > 0xFFFFul)
+            throw CwizError("#avoidmem: bad end address '" + toks[1] + "'", line, 0,
+                            "use a 16-bit address such as 0xD16B",
+                            "directive.avoidmem-argument");
+        if (lo > hi)
+            throw CwizError(fmt("#avoidmem start %04lX is greater than end %04lX", lo, hi),
+                            line, 0, "write the lower address first",
+                            "directive.avoidmem-range");
+        if (lo < (unsigned long)target.ram_lo || hi >= (unsigned long)target.var_limit)
+            throw CwizError(fmt("#avoidmem range %04lX..%04lX is outside %s RAM %04X..%04X",
+                                lo, hi, target.name.c_str(), (unsigned)target.ram_lo,
+                                (unsigned)(target.var_limit - 1)),
+                            line, 0,
+                            fmt("use a range inside 0x%04X..0x%04X", target.ram_lo,
+                                target.var_limit - 1),
+                            "directive.avoidmem-range");
+        ranges.push_back({(int)lo, (int)hi});
+        lines[i].clear();
+    }
+    std::sort(ranges.begin(), ranges.end());
+    std::vector<std::pair<int, int>> merged;
+    for (const auto& r : ranges) {
+        if (!merged.empty() && r.first <= merged.back().second + 1)
+            merged.back().second = std::max(merged.back().second, r.second);
+        else
+            merged.push_back(r);
+    }
+    ranges.swap(merged);
+    return join(lines, "\n");
+}
+
 struct Analyzed {
     std::map<std::string, long long> consts;
     std::map<std::string, std::string> const_types;  // CWiz extension: canonical type of a const
@@ -3035,6 +3158,7 @@ struct Analyzed {
     std::vector<std::string> func_order;
     bool has_main = false;
     const Target* target = nullptr;
+    std::vector<std::pair<int, int>> avoidmem;  // merged #avoidmem ranges (inclusive)
     std::vector<std::unique_ptr<Sym>> sym_store;
     std::vector<std::unique_ptr<Func>> func_store;
 };
@@ -4292,7 +4416,15 @@ static const std::map<std::string, std::string> CW_BUILTIN_LABEL = {
 
 class Codegen {
 public:
-    explicit Codegen(Analyzed& an) : an(an), target(*an.target) { allocate(); }
+    explicit Codegen(Analyzed& an) : an(an), target(*an.target) {
+        // Hardware holes and user-declared #avoidmem ranges are skipped by the
+        // same allocator loop.  Explicit [[at]] pins are deliberately NOT added
+        // here: placing a variable inside an avoided range is the point of the
+        // directive.
+        excluded = target.reserved_ram;
+        excluded.insert(excluded.end(), an.avoidmem.begin(), an.avoidmem.end());
+        allocate();
+    }
 
     int heap_base() const { return next_addr; }
 
@@ -4300,7 +4432,7 @@ public:
         // runtime.asm's `;@seg` helpers (pulled in when rom_seg != 0) reference
         // _ROMSEG, which the cwapp boot template defines.  cwreloc uses the
         // origin-0 cw template, so define it here, ahead of the runtime block.
-        if (target.name == "cwreloc")
+        if (target.rom_seg && target.name != "cwapp")
             lines.push_back(fmt("_ROMSEG EQU %d", target.rom_seg));
         label("__wiz_entry");
         // The firmware target has no linked CWiz runtime. Its startup code is
@@ -4310,7 +4442,7 @@ public:
         emit("BL __init");
         if (an.has_main) emit("BL f_main");
         label("__wiz_halt");
-        if (target.name == "cwapp")
+        if (is_cwapp_target(target.name))
             emit("B __exit");
         else
             emit("B __wiz_halt");
@@ -4359,6 +4491,7 @@ private:
     std::vector<std::pair<std::string, std::string>> loops;  // (continue, break)
     std::vector<std::unique_ptr<Sym>> tmp_syms;
     std::vector<std::pair<int, int>> pinned;
+    std::vector<std::pair<int, int>> excluded;  // reserved_ram + #avoidmem
     int switch_tmp = 0;
 
     void pin_sym(Sym* sym, int bytes, const std::string& what) {
@@ -4374,7 +4507,7 @@ private:
         // overlap (O-C10) stays documentation/risk-register only.
         // The forbidden-address map is a cwapp-only contract.  Other targets
         // keep their historical pin semantics byte-for-byte.
-        if (target.name == "cwapp" && overlaps_immutable_sfr(a, bytes))
+        if (is_cwapp_target(target.name) && overlaps_immutable_sfr(a, bytes))
             throw CwizError("F0C3/F0D1/F310 are immutable hardware registers; "
                             "never allocate data there", 0, 0,
                             "[[at]] may only target allocatable RAM, not SFRs",
@@ -4383,17 +4516,24 @@ private:
         // var_limit - 1.  With `>` a 2-byte pin at var_limit-1 spans
         // [var_limit-1, var_limit] and is wrongly accepted.
         const bool past_limit =
-            target.name == "cwapp" ? (a + bytes - 1 >= target.var_limit)
+            is_cwapp_target(target.name) ? (a + bytes - 1 >= target.var_limit)
                                    : (a + bytes - 1 > target.var_limit);
-        if (a < target.var_base || past_limit)
+        // An explicit [[at]] pin overrides the allocator's normal var_base: it
+        // may name any allocatable RAM byte from ram_lo upward (subject to the
+        // reserved/hole checks below).  Auto-placement still starts at var_base.
+        if (a < target.ram_lo || past_limit)
             throw CwizError("[[at]] address is outside RAM for " + what, 0, 0,
-                            fmt("use an address in 0x%04X..0x%04X", target.var_base,
+                            fmt("use an address in 0x%04X..0x%04X", target.ram_lo,
                                 target.var_limit),
                             "sema.attribute-at-range");
         if (a % align)
             throw CwizError("[[at]] address is misaligned for " + what, 0, 0,
                             fmt("use an address divisible by %d", align),
                             "sema.attribute-at-align");
+        // Only hardware/reserved RAM is forbidden for pins.  #avoidmem ranges
+        // are auto-placement exclusions, not pin exclusions: an explicit [[at]]
+        // inside one is legal and must still be recorded in `pinned` so that
+        // auto-placed symbols skip it as well.
         for (const auto& r : target.reserved_ram)
             if (a <= r.second && a + bytes - 1 >= r.first)
                 throw CwizError("[[at]] address is in reserved RAM for " + what, 0, 0,
@@ -4408,7 +4548,8 @@ private:
     }
 
     void allocate() {
-        next_addr = target.var_base;
+        next_addr = target.alloc_windows.empty() ? target.var_base
+                                                 : target.alloc_windows.front().first;
         for (Sym* sym : an.globals) {
             const int bytes = type_bytes(sym->vtype);
             if (sym->attrs.has_at) pin_sym(sym, bytes, "global '" + sym->name + "'");
@@ -4437,18 +4578,46 @@ private:
             }
         for (Sym* sym : an.globals)
             if (sym->init_kind == 1) global_inits.push_back({sym, sym->init_node});
-        if (target.name == "cwapp")
+        if (is_cwapp_target(target.name))
             preserve_addr = alloc(nullptr, kCwappPreserveStateBytes,
                                   "cwapp preserve buffer");
     }
 
+    // Allocation windows are derived from the target. The legacy single
+    // window is var_base..var_limit; targets with a reserved window in the
+    // middle (cwapp's E9D4-ED89 stack/injection scratch) supply several.
+    const std::vector<std::pair<int, int>>& windows() const {
+        if (!target.alloc_windows.empty()) return target.alloc_windows;
+        if (legacy_window.empty()) legacy_window = {{target.var_base, target.var_limit}};
+        return legacy_window;
+    }
+    mutable std::vector<std::pair<int, int>> legacy_window;
+
     int alloc(Sym* sym, int size_bytes, const std::string& what) {
         if (size_bytes < 0) throw CwizError("invalid RAM allocation size for " + what);
+        const auto& wins = windows();
         int a = align_up(next_addr, sym ? std::max(1, sym->align) : 1);
         bool moved;
         do {
             moved = false;
-            for (const auto& [reserved_start, reserved_end] : target.reserved_ram) {
+            // The object must lie wholly inside one window. If it doesn't,
+            // continue in the next window (never wrap back into this one).
+            bool in_window = false;
+            for (const auto& w : wins)
+                if (a >= w.first && a + size_bytes - 1 <= w.second) { in_window = true; break; }
+            if (!in_window) {
+                int next = -1;
+                for (const auto& w : wins)
+                    if (w.first > a && (next < 0 || w.first < next)) next = w.first;
+                if (next < 0)
+                    throw CwizError("out of RAM for " + what, 0, 0,
+                                    "use smaller arrays, fewer globals, or move constant data into rom/rom8",
+                                    "memory.out-of-ram");
+                a = next;
+                moved = true;
+                continue;
+            }
+            for (const auto& [reserved_start, reserved_end] : excluded) {
                 const int allocation_end = a + size_bytes - 1;
                 if (size_bytes > 0 && a <= reserved_end && allocation_end >= reserved_start) {
                     a = reserved_end + 1;
@@ -4467,7 +4636,7 @@ private:
             }
         } while (moved);
         next_addr = a + size_bytes;
-        if (next_addr > target.var_limit)
+        if (wins.empty() && next_addr > target.var_limit)
             throw CwizError("out of RAM for " + what, 0, 0,
                             "use smaller arrays, fewer globals, or move constant data into rom/rom8",
                             "memory.out-of-ram");
@@ -5045,11 +5214,34 @@ private:
 
     void ex_builtin(const NodeP& c) {
         const std::string& name = c->builtin;
-        for (auto& a : c->list) {
-            ex(a);
-            emit("PUSH ER0");
+        if (name == "ropPivot") {
+            // Native nX-U16/100 pivot. A literal emits the exact 8-byte stub;
+            // a runtime expression is evaluated into ER0 first.
+            NodeP arg = c->list[0];
+            if (arg->k == NK::Num) {
+                const long long addr = arg->value;
+                emit(fmt("MOV R14, #%d", (int)(addr & 0xFF)));
+                emit(fmt("MOV R15, #%d", (int)((addr >> 8) & 0xFF)));
+                emit("MOV SP, ER14");
+            } else {
+                ex(arg);
+                emit("MOV ER14, ER0");
+                emit("MOV SP, ER14");
+            }
+            emit("POP PC");
+            return;
         }
-        for (int i = (int)c->list.size() - 1; i >= 0; i--) emit(fmt("POP ER%d", i * 2));
+        if (c->list.size() == 1) {
+            // The single argument is already in ER0; PUSH+POP would be a no-op
+            // that costs two instructions and two RAM writes per call.
+            ex(c->list[0]);
+        } else {
+            for (auto& a : c->list) {
+                ex(a);
+                emit("PUSH ER0");
+            }
+            for (int i = (int)c->list.size() - 1; i >= 0; i--) emit(fmt("POP ER%d", i * 2));
+        }
         if (name == "pixel" && c->list.size() == 2) const_(4, 1);
         if (name == "_rpeek" && !target.rom_seg) emit("BL __peek");
         else if (name == "_rpeek" && target.name == "cwreloc") {
@@ -5062,6 +5254,24 @@ private:
             emit(fmt("DSRI #%d", target.rom_seg));
             emit("L R0, [ER2]");
             emit("MOV R1, #0");
+        } else if (name == "_rpeek" && target.name == "cwreloc1") {
+            // cwreloc1 has the same origin-0 boot template as cwreloc, so it
+            // cannot call __rpeek (no _ROMSEG label).  Inline the bank-aware
+            // read instead of BL+RT: RAM lives at 0xD000.., ROM below it is in
+            // bank _ROMSEG.  Keeping the compare preserves text() on RAM char
+            // buffers, which the unconditional cwreloc inline would misread.
+            std::string ram = new_label(), end = new_label();
+            emit("MOV ER2, ER0");
+            emit("CMP R1, #0D0H");
+            emit("BGE " + ram);
+            emit(fmt("DSRI #%d", target.rom_seg));
+            emit("L R0, [ER2]");
+            emit("MOV R1, #0");
+            emit("B " + end);
+            label(ram);
+            emit("L R0, [ER2]");
+            emit("MOV R1, #0");
+            label(end);
         } else {
             auto it = CW_BUILTIN_LABEL.find(name);
             std::string bare = name;
@@ -5099,9 +5309,23 @@ private:
         return n;
     }
 
+    static bool is_char_ptr_type(const std::string& t) {
+        if (!is_ptr_type(t)) return false;
+        const std::string base = t.substr(0, t.size() - 1);
+        return base == "char" || base == UCHAR_TYPE || base == "char8_t" ||
+               base == "signed char" || base == "unsigned char";
+    }
+
     static bool is_text(const NodeP& v) {
         if (v->k == NK::Str) return true;
-        if (v->k == NK::Ident && v->sym) return v->sym->kind == "rom8";
+        if (v->k == NK::Ident && v->sym) {
+            if (v->sym->kind == "rom8") return true;
+            // A char* parameter/local (or a char array decayed to a pointer)
+            // must be laid out with text(), never num() — num() would print
+            // the pointer's numeric address instead of the pointed-to string.
+            if (is_char_ptr_type(v->sym->vtype)) return true;
+        }
+        if (is_char_ptr_type(v->etype)) return true;
         // normalizeText() returns a char pointer, so print_cw() must lay it
         // out with text_cw rather than num_cw.
         if (v->k == NK::Call && v->sval == "normalizeText") return true;
@@ -5133,7 +5357,7 @@ private:
                 // physical 0x0XXXX but be read from 3:0xXXXX -> wrong bytes.
                 // Reject the pin; an unpinned rom/rom8 table stays in bank-3
                 // flash.  Non-cwapp targets keep their existing ORG behaviour.
-                if (target.name == "cwapp")
+                if (is_cwapp_target(target.name))
                     throw CwizError("[[at]] ROM tables are not supported for cwapp; "
                                     "use an unpinned rom/rom8 table (placed in bank-3 flash "
                                     "after the code)",
@@ -5277,11 +5501,22 @@ private:
             else
                 emit(fmt("ST ER0, %d", param_addr(f, *it)));
         }
+        const size_t body_start = lines.size();
         emit("PUSH LR");
         stmt(f->body);
         emit("MOV ER0, #0");
         label(f->label + "__ret");
         emit("POP PC");
+        // A body without BL leaves LR untouched, so it can return with RT
+        // instead of saving LR on entry and popping PC on exit.  Decide after
+        // emitting the body: builtins/operators can emit BL deep inside it.
+        bool has_bl = false;
+        for (size_t i = body_start; i < lines.size(); ++i)
+            if (lines[i].rfind("    BL ", 0) == 0) { has_bl = true; break; }
+        if (!has_bl) {
+            lines.back() = "    RT";
+            lines.erase(lines.begin() + body_start);
+        }
         fn = nullptr;
     }
 
@@ -5517,10 +5752,13 @@ private:
 }  // namespace
 
 // =================================================================== entry
-CwizResult compile_cwiz(const std::string& src, const Target& target) {
+CwizResult compile_cwiz(const std::string& src, const Target& target, bool force_f4_tables) {
+    std::vector<std::pair<int, int>> avoidmem;
+    const std::string code = extract_avoidmem(src, target, avoidmem);
+
     TypeTable types;
     g_types = &types;
-    NodeP program = CwizParser(lex(src), types).parse();
+    NodeP program = CwizParser(lex(code), types).parse();
 
     static NodeP prelude_program;
     static TypeTable prelude_types;
@@ -5531,7 +5769,7 @@ CwizResult compile_cwiz(const std::string& src, const Target& target) {
         g_types = save;
     }
 
-    std::vector<NodeP> selected = select_prelude(program, prelude_program);
+    std::vector<NodeP> selected = select_prelude(program, prelude_program, force_f4_tables);
     NodeP merged = mk(NK::Program, program->line, program->col);
     for (auto& d : selected) merged->list.push_back(d);
     for (auto& d : program->list) merged->list.push_back(d);
@@ -5542,6 +5780,7 @@ CwizResult compile_cwiz(const std::string& src, const Target& target) {
     predef["_ROW_OFF"] = target.row_off;
 
     Analyzed an = Analyzer(merged, target, predef).run();
+    an.avoidmem = std::move(avoidmem);
     Codegen cg(an);
 
     CwizResult r;

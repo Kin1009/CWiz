@@ -533,7 +533,18 @@ __peek:
 ; _rpeek(addr=ER0) -> ER0: like peek, but in data segment _ROMSEG (ROM tables/strings of a program that lives in segment 3)
 __rpeek:  ;@seg
     MOV ER2, ER0  ;@seg
+    ; Bank-aware string byte read. RAM starts at 0xD000; anything below it is
+    ; ROM data in _ROMSEG and needs a DSR prefix. This lets the same text()
+    ; render both ROM string literals (bank _ROMSEG) and RAM char arrays.
+    ; CMP accepts an 8-bit immediate on R1, so compare the address high byte
+    ; in place (the old MOV R0,R1 copy was redundant).
+    CMP R1, #0D0H  ;@seg
+    BGE __rpeek_ram  ;@seg
     DSRI _ROMSEG  ;@seg
+    L R0, [ER2]  ;@seg
+    MOV R1, #0  ;@seg
+    RT  ;@seg
+__rpeek_ram:  ;@seg
     L R0, [ER2]  ;@seg
     MOV R1, #0  ;@seg
     RT  ;@seg

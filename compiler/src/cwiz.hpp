@@ -32,6 +32,10 @@ struct CwizResult {
     int heap_lo = 0;  // allocator watermark (cwapp heap base)
 };
 
-CwizResult compile_cwiz(const std::string& src, const Target& target);
+// `force_f4_tables` (from #patch addf4table) adds the Vietnamese F4xx glyph
+// tables and normalizeText() as prelude roots even when no source reference
+// pulls them in.
+CwizResult compile_cwiz(const std::string& src, const Target& target,
+                        bool force_f4_tables = false);
 
 }  // namespace wiz

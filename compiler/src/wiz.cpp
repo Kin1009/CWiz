@@ -2075,7 +2075,7 @@ static const std::map<std::string, std::string> TRUE_JUMP = {
 class Compiler {
 public:
     explicit Compiler(const Target& t) : target(t), var_base(t.var_base), var_limit(t.var_limit) {
-        next_addr = var_base;
+        next_addr = t.alloc_windows.empty() ? var_base : t.alloc_windows.front().first;
     }
 
     std::string compile(const std::string& src);
@@ -2122,11 +2122,35 @@ private:
         return nullptr;
     }
 
+    const std::vector<std::pair<int, int>>& windows() const {
+        if (!target.alloc_windows.empty()) return target.alloc_windows;
+        static const std::vector<std::pair<int, int>> empty;
+        return empty;
+    }
+
     int alloc_bytes(int bytes, const std::string& what, int line) {
         int a = next_addr;
+        const auto& wins = windows();
         bool moved;
         do {
             moved = false;
+            if (!wins.empty()) {
+                bool in_window = false;
+                for (const auto& w : wins)
+                    if (a >= w.first && a + bytes - 1 <= w.second) { in_window = true; break; }
+                if (!in_window) {
+                    int next = -1;
+                    for (const auto& w : wins)
+                        if (w.first > a && (next < 0 || w.first < next)) next = w.first;
+                    if (next < 0)
+                        throw WizError("out of RAM for " + what, line, 0,
+                                       "use smaller arrays, fewer globals, or move data into rom/rom8",
+                                       "memory.out-of-ram");
+                    a = next;
+                    moved = true;
+                    continue;
+                }
+            }
             for (const auto& [lo, hi] : target.reserved_ram) {
                 const int end = a + bytes - 1;
                 if (bytes > 0 && a <= hi && end >= lo) {
@@ -2137,7 +2161,7 @@ private:
             }
         } while (moved);
         next_addr = a + bytes;
-        if (next_addr > var_limit)
+        if (wins.empty() && next_addr > var_limit)
             throw WizError("out of RAM for " + what, line, 0,
                            "use smaller arrays, fewer globals, or move data into rom/rom8",
                            "memory.out-of-ram");

@@ -44,12 +44,24 @@ struct CwizPreprocessInfo {
     // the legacy bare `#cwapp` form.
     bool cwapp_extra = false;
     int cwapp_slot = 0;
+    // `#cwapp-replace SLOT` (after #cwapp).  When non-zero the app replaces the
+    // built-in app in that stock menu slot instead of appending a new mode.
+    int cwapp_replace_slot = 0;
     std::string cwapp_text;
     std::string cwapp_icon;
     std::string cwapp_icon_selected;
+    // `#patch <token> ...`: `cwreloc1` selects the CY-23D bank-1 relocation
+    // patch; `addf4table` forces the Vietnamese F4xx glyph tables into the
+    // output.  Tokens may be repeated or space-separated on one line.
+    std::string patch_target;
+    bool patch_add_f4_table = false;
     // Repeatable `#preserve <addr> <len>` ranges for the cwapp target.
     std::vector<PreserveRange> preserve;
 };
+
+// Only the `#patch` information, for the driver's target selection (which must
+// happen before the source is compiled).  Runs the same preprocessor pass.
+std::string cwiz_patch_target(const std::string& src, const std::string& file);
 
 // Preprocess `src` (which came from file `file`) for target `target` (an internal
 // target name such as "cw", "cwii" or "cwapp"). Throws CwizError on a bad directive.

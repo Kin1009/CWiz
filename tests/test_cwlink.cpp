@@ -106,7 +106,7 @@ void check_two_apps(TempDir& dir) {
                                                   icon("icon_580_b.png").c_str(), "APP A"));
     write_file(dir.path + "/b.cwiz", extra_source(14, icon("icon_580_c.png").c_str(),
                                                   icon("icon_580_d.png").c_str(), "APP B"));
-    write_file(manifest, "a.cwiz\nb.cwiz\n");
+    write_file(manifest, "#nosharedruntime\na.cwiz\nb.cwiz\n");
     const std::map<std::string, std::string> g = golden("golden_2.txt");
     wiz::CwappLinkResult r = wiz::build_cwapplink(manifest, base_rom(), false);
     wt::check("cwapplink 2-app: build succeeds", r.ok, r.error);
@@ -129,6 +129,22 @@ void check_two_apps(TempDir& dir) {
         wt::check("cwapplink 2-app: golden base ROM", wt::sha256_hex(base_rom()) ==
                                                           g.at("base_sha256"));
     }
+
+    // Shared runtime is now the default for .cwiz projects. A manifest with
+    // no directive must equal one that asks for it explicitly; #nosharedruntime
+    // restores the per-app layout used by the golden tests above.
+    {
+        write_file(dir.path + "/default.cwapplink", "a.cwiz\nb.cwiz\n");
+        write_file(dir.path + "/explicit.cwapplink", "#sharedruntime\na.cwiz\nb.cwiz\n");
+        wiz::CwappLinkResult d = wiz::build_cwapplink(dir.path + "/default.cwapplink",
+                                                       base_rom(), false);
+        wiz::CwappLinkResult e = wiz::build_cwapplink(dir.path + "/explicit.cwapplink",
+                                                       base_rom(), false);
+        wt::check("cwapplink: shared runtime is on by default", d.ok && d.shared_runtime,
+                  d.error);
+        wt::check("cwapplink: default matches explicit #sharedruntime",
+                  d.ok && e.ok && d.rom == e.rom);
+    }
 }
 
 void check_thirteen_apps(TempDir& dir) {
@@ -144,7 +160,7 @@ void check_thirteen_apps(TempDir& dir) {
         names.push_back(name);
     }
     const std::map<std::string, std::string> g = golden("golden_13.txt");
-    std::string manifest = "# thirteen apps\n\n";
+    std::string manifest = "# thirteen apps\n#nosharedruntime\n\n";
     for (const std::string& name : names) manifest += name + "\n";
     write_file(dir.path + "/project.cwapplink", manifest);
 
@@ -338,7 +354,7 @@ void check_legacy(TempDir& dir) {
     const std::string source = wt::root_path("examples/cwapp/01_cwapp.cwiz");
     std::error_code ec;
     if (!fs::is_regular_file(source, ec)) return;
-    write_file(dir.path + "/legacy.cwapplink", source + "\n");
+    write_file(dir.path + "/legacy.cwapplink", "#nosharedruntime\n" + source + "\n");
     wiz::CwappLinkResult r = wiz::build_cwapplink(dir.path + "/legacy.cwapplink", base_rom(), false);
     wt::check("cwapplink legacy single: build succeeds", r.ok, r.error);
     if (!r.ok) return;
@@ -353,7 +369,7 @@ void check_legacy(TempDir& dir) {
     // A Wiz (.wz) legacy source is also a valid single legacy app.
     const std::string wiz_source = wt::root_path("examples/cwapp/02_app_hello.wz");
     if (fs::is_regular_file(wiz_source, ec)) {
-        write_file(dir.path + "/wizlegacy.cwapplink", wiz_source + "\n");
+        write_file(dir.path + "/wizlegacy.cwapplink", "#nosharedruntime\n" + wiz_source + "\n");
         wiz::CwappLinkResult wl =
             wiz::build_cwapplink(dir.path + "/wizlegacy.cwapplink", base_rom(), false);
         wiz::BuildResult wb = wiz::build_path(wiz_source, "cwapp").r;
@@ -532,7 +548,7 @@ void check_errors(TempDir& dir) {
 
     // A project that does not fit fails before writing.
     {
-        std::string manifest;
+        std::string manifest = "#nosharedruntime\n";
         for (int slot = 13; slot <= 36; slot++) {
             const std::string name = wiz::fmt("big%d.cwiz", slot);
             write_file(dir.path + "/" + name,

@@ -1,0 +1,181 @@
+// math_parser.cwiz — recursive-descent evaluator over the compact tokens.
+// Precedence (low -> high): STO < +,- < *,/ < unary < ^ and prefix functions.
+// Parentheses are real expression groups: parse_primary() calls parse_expr()
+// between T_LPAREN and T_RPAREN, so every precedence level applies inside
+// them.  T_EQ (ALPHA+CALC '=') remains a visible no-op; STO remains the
+// lowest-precedence postfix assignment of the whole expression to a variable.
+
+int pp;
+int pend;   // exclusive end of the token payload: ADDR_IN + 1 + byte count
+
+int tk(void) {
+    if (pp >= pend) { return -1; }
+    return rb(pp);
+}
+
+void adv(void) {
+    if (pp < pend) { pp = pp + 1; }
+}
+
+// The compiler collects all file-scope functions before checking bodies, so
+// parse_primary() may recurse into parse_expr() for '(' and parse_pow() may
+// delegate unary operands to parse_unary() without forward declarations.
+
+int token_var_id(int t) {
+    if (t == T_ANS) { return VAR_ANS; }
+    if (t == T_VA) { return VAR_A; }
+    if (t == T_VB) { return VAR_B; }
+    if (t == T_VC) { return VAR_C; }
+    if (t == T_VD) { return VAR_D; }
+    if (t == T_VE) { return VAR_E; }
+    if (t == T_VF) { return VAR_F; }
+    if (t == T_VM) { return VAR_M; }
+    if (t == T_VX) { return VAR_X; }
+    if (t == T_VY) { return VAR_Y; }
+    if (t == T_VPRE) { return VAR_PREANS; }
+    if (t == T_VZ) { return VAR_Z; }
+    return -1;
+}
+
+int parse_number(void) {
+    int t = tk();
+    if (t == T_DEC) {
+        int whole = 0;
+        int frac = 0;
+        if (pp + 1 < pend) { whole = rb(pp + 1); }
+        if (pp + 2 < pend) { frac = rb(pp + 2); }
+        pp = pp + 3;
+        if (pp > pend) { pp = pend; }
+        return whole * 100 + frac;
+    }
+    adv();
+    return t * 100;
+}
+
+int apply_function(int t, int a) {
+    if (t == T_ASIN) { return mi_asin_deg(a); }
+    if (t == T_ACOS) { return mi_acos_deg(a); }
+    if (t == T_ATAN) { return mi_atan_deg(a); }
+    if (t == T_CBRT) { return mi_cbrt(a); }
+    if (t == T_CUBED) { return mi_pow(a, 300); }
+    if (t == T_POW10) { return mi_pow10(a); }
+    if (t == T_EXP) { return mi_exp(a); }
+    if (t == T_SQRT) { return mi_sqrt(a); }
+    if (t == T_SQUARED) { return mi_mul(a, a); }
+    if (t == T_LOG) { return mi_log10(a); }
+    if (t == T_LN) { return mi_ln(a); }
+    if (t == T_INV) { return mi_inv(a); }
+    if (t == T_SIN) { return mi_sin_deg(a); }
+    if (t == T_COS) { return mi_cos_deg(a); }
+    if (t == T_TAN) { return mi_tan_deg(a); }
+    return a;
+}
+
+int is_function(int t) {
+    return t == T_SQRT || t == T_SQUARED || t == T_LOG || t == T_LN ||
+           t == T_INV || t == T_SIN || t == T_COS || t == T_TAN ||
+           t == T_CBRT || t == T_CUBED || t == T_POW10 || t == T_EXP ||
+           t == T_ASIN || t == T_ACOS || t == T_ATAN;
+}
+
+int parse_primary(void) {
+    int t = tk();
+    int id;
+    int a;
+    if (t < 0) { return 0; }
+    if (t <= 99 || t == T_DEC) { return parse_number(); }
+    if (t == T_LPAREN) {
+        adv();
+        a = parse_expr();
+        if (tk() == T_RPAREN) { adv(); }
+        return a;
+    }
+    id = token_var_id(t);
+    if (id >= 0) { adv(); return var_read(id); }
+    adv();
+    return 0;
+}
+
+int parse_pow(void) {
+    int t = tk();
+    int a;
+    if (t < 0) { return 0; }
+    // Prefix functions and '^' share the top level and are right-associative:
+    // "sin 4 ^ 2" is sin(4^2), "2 ^ 3 ^ 2" is 2^(3^2).
+    if (is_function(t)) {
+        adv();
+        return apply_function(t, parse_unary());
+    }
+    a = parse_primary();
+    if (tk() == T_POW) {
+        adv();
+        // Exponent goes through parse_unary so "2 ^ (-2)" reaches the negation.
+        return mi_pow(a, parse_unary());
+    }
+    return a;
+}
+
+int parse_unary(void) {
+    if (tk() == T_NEG) { adv(); return 0 - parse_unary(); }
+    return parse_pow();
+}
+
+int parse_term(void) {
+    int a = parse_unary();
+    while (tk() == T_MUL || tk() == T_DIV) {
+        int t = tk();
+        int b;
+        adv();
+        b = parse_unary();
+        if (t == T_MUL) { a = mi_mul(a, b); }
+        else { a = mi_div(a, b); }
+    }
+    return a;
+}
+
+int parse_expr(void) {
+    int a;
+    while (tk() == T_EQ) { adv(); }
+    a = parse_term();
+    while (tk() == T_ADD || tk() == T_SUB || tk() == T_EQ) {
+        int t = tk();
+        int b;
+        adv();
+        if (t == T_EQ) { continue; }
+        b = parse_term();
+        if (t == T_ADD) { a = a + b; }
+        else { a = a - b; }
+    }
+    if (tk() == T_STO) {
+        if (pp + 1 < pend) {
+            int id = token_var_id(rb(pp + 1));
+            if (id >= 0) {
+                pp = pp + 2;
+                var_write(id, a);
+            }
+        }
+    }
+    return a;
+}
+
+int eval_expr(void) {
+    math_error = 0;
+    if (rb(ADDR_IN) == 0) { return 0; }
+    pp = ADDR_IN + 1;
+    pend = pp + rb(ADDR_IN);
+    return parse_expr();
+}
+
+// Self-check vectors (comment-only; token bytes -> expected fixed-point
+// result in hundredths; "expected" means from the grammar above, not run on
+// the compiled ROM):
+//   [01 64 02]                 -> 300     (1 + 2)
+//   [69 09]                    -> 300     (sqrt 9)
+//   [72 01 64 02 73 66 03]     -> 900     ((1+2)*3, parentheses now evaluated)
+//   [C0 03 32]                 -> 350     (typed "3.5" is 3.50)
+//   [C0 00 05]                 -> 5       (typed ".05" is 0.05)
+//   [71 02 68 02]              -> -400    (-2^2; unary binds below ^)
+//   [02 68 71 02]              -> 25      (2^-2 = 0.25)
+//   [87 C0 00 32]              -> 3000    (asin .5 = 30.00 deg, expected)
+//   [86 07]                    -> 700     (ALPHA+CALC '=' is a no-op)
+//   [09 80 75]                 -> 900     (9 STO A -> A = 900)

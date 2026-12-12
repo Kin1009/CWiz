@@ -1,0 +1,322 @@
+// math_math.cwiz — signed 16-bit fixed-point arithmetic (scale 100).
+// All public values are hundredths: 300 means 3.00, -125 means -1.25.
+// Products and quotients use an explicit 32-bit intermediate because Wiz
+// integers are 16-bit and wrap silently on overflow.
+//
+// REFERENCE VECTORS (raw hundredths in -> raw hundredths out; {E} = math_error):
+//   mi_mul(200,200)=400     mi_mul(32767,100)=32767   mi_mul(32767,32767)=32767{E}
+//   mi_div(900,300)=300     mi_div(100,300)=33        mi_div(100,-200)=-50
+//   mi_inv(400)=25          mi_inv(0)=0{E}
+//   mi_sqrt(900)=300        mi_sqrt(200)=141          mi_sqrt(-900)=300
+//   mi_ln(100)=0            mi_ln(1000)=230           mi_ln(-100)=0{E}
+//   mi_log10(1000)=99       mi_log10(10000)=199       mi_log10(0)=0{E}
+//   mi_pow(200,0)=100       mi_pow(200,300)=800       mi_pow(200,-200)=25
+//   mi_pow(200,150)=0{E}    mi_pow10(200)=10000       mi_exp(200)=739
+//   mi_sin_deg(3000)=50     mi_cos_deg(0)=100         mi_tan_deg(4500)=100
+//   mi_tan_deg(9000)=0{E}   mi_cbrt(800)=200          mi_cbrt(-800)=-200
+//   mi_cbrt(32767)=689      mi_asin_deg(50)=3000      mi_asin_deg(100)=9000
+//   mi_acos_deg(-100)=18000 mi_atan_deg(100)=4500     mi_atan_deg(30000)=9000
+//
+// LIMITATIONS: only integer exponents are accepted; trig angles and inverse
+// trig results are in degrees; results are two-decimal and table-based
+// trig/inverse trig can be off by ~0.5 degree near steep parts of the curve.
+
+int math_error;
+
+int _w[4];
+unsigned int _mul_hi, _mul_lo;
+unsigned int _dq, _drem;
+
+int mi_abs(int v) {
+    if (v < 0) {
+        if (v == -32768) { return 32767; }
+        return 0 - v;
+    }
+    return v;
+}
+
+// Add a 16-bit magnitude into a 32-bit little-endian byte accumulator.
+void _add_part(unsigned int val, int idx) {
+    int i = idx;
+    while (val > 0 && i < 4) {
+        unsigned int x = (unsigned int)_w[i] + (val & 255);
+        _w[i] = x & 255;
+        val = (val >> 8) + (x >> 8);
+        i = i + 1;
+    }
+}
+
+// Unsigned 16 x 16 -> 32, result in _mul_hi:_mul_lo.  The byte products are
+// computed as unsigned: 255*255 = 65025 overflows a signed 16-bit cell.
+void _umul(int a, int b) {
+    unsigned int al = (unsigned int)a & 255;
+    unsigned int ah = (unsigned int)a >> 8;
+    unsigned int bl = (unsigned int)b & 255;
+    unsigned int bh = (unsigned int)b >> 8;
+    _w[0] = 0;
+    _w[1] = 0;
+    _w[2] = 0;
+    _w[3] = 0;
+    _add_part(al * bl, 0);
+    _add_part(al * bh, 1);
+    _add_part(ah * bl, 1);
+    _add_part(ah * bh, 2);
+    _mul_lo = (unsigned int)_w[0] | ((unsigned int)_w[1] << 8);
+    _mul_hi = (unsigned int)_w[2] | ((unsigned int)_w[3] << 8);
+}
+
+// Restoring long division: shift the remainder left every step, then subtract
+// the divisor when the shifted remainder reaches it.
+void _div_bit(int bit, unsigned int d) {
+    _drem = (_drem << 1) | (unsigned int)bit;
+    if (_drem >= d) {
+        _drem = _drem - d;
+        _dq = _dq * 2 + 1;
+    } else {
+        _dq = _dq * 2;
+    }
+}
+
+// Unsigned 32 / unsigned 16 -> 16-bit quotient.  mask must be unsigned so
+// that >> is logical; a signed 0x8000 would stay negative forever.
+unsigned int _udiv32(unsigned int hi, unsigned int lo, unsigned int d) {
+    unsigned int mask = 0x8000;
+    _dq = 0;
+    _drem = 0;
+    while (mask) {
+        _div_bit((hi & mask) ? 1 : 0, d);
+        mask = mask >> 1;
+    }
+    mask = 0x8000;
+    while (mask) {
+        _div_bit((lo & mask) ? 1 : 0, d);
+        mask = mask >> 1;
+    }
+    return _dq;
+}
+
+// (a*b)/d with a 32-bit intermediate.  Overflow is detected by comparing
+// the product with d*32768 before dividing, so a valid quotient of exactly
+// 32767 is not mistaken for overflow.
+int mi_muldiv(int a, int b, int d) {
+    int neg = 0;
+    int q;
+    int ua, ub, ud;
+    unsigned int prod_hi, prod_lo, thr_hi, thr_lo;
+    if (a == 0 || b == 0) { return 0; }
+    if (d == 0) { math_error = 1; return 0; }
+    if (a < 0) { neg = 1 - neg; }
+    if (b < 0) { neg = 1 - neg; }
+    if (d < 0) { neg = 1 - neg; }
+    ua = mi_abs(a);
+    ub = mi_abs(b);
+    ud = mi_abs(d);
+    _umul(ua, ub);
+    prod_hi = _mul_hi;
+    prod_lo = _mul_lo;
+    thr_hi = (unsigned int)ud >> 1;
+    thr_lo = (unsigned int)ud << 15;   // ud * 32768, low word
+    if (prod_hi > thr_hi || (prod_hi == thr_hi && prod_lo >= thr_lo)) {
+        math_error = 1;
+        q = 32767;
+    } else {
+        q = _udiv32(prod_hi, prod_lo, (unsigned int)ud);
+    }
+    if (neg) { return 0 - q; }
+    return q;
+}
+
+int mi_mul(int a, int b) { return mi_muldiv(a, b, 100); }
+int mi_div(int a, int b) {
+    if (b == 0) { math_error = 1; return 0; }
+    return mi_muldiv(a, 100, b);
+}
+int mi_inv(int a) {
+    if (a == 0) { math_error = 1; return 0; }
+    return mi_muldiv(10000, 1, a);
+}
+
+// sqrt(a/100)*100 = 10*sqrt(a), with one fractional refinement step.
+int mi_sqrt(int a) {
+    int v = mi_abs(a);
+    int res = 0;
+    int bit = 16384;
+    while (bit > v) { bit = bit / 4; }
+    while (bit > 0) {
+        if (v >= res + bit) {
+            v = v - res - bit;
+            res = (res / 2) + bit;
+        } else {
+            res = res / 2;
+        }
+        bit = bit / 4;
+    }
+    if (res == 0) { return 0; }
+    return 10 * res + (5 * v) / res;
+}
+
+// ln(a/100)*100.  Normalise to [1,2), then use the odd Taylor series of
+// ln((1+t)/(1-t)) with t <= 1/3, which converges in four terms.
+int mi_ln(int a) {
+    int v;
+    int e = 0;
+    int t, t2, t3, t5, t7, s;
+    if (a <= 0) { math_error = 1; return 0; }
+    v = a;
+    while (v >= 200) { v = v / 2 + (v & 1); e = e + 1; }  // v+1 wraps at 32767
+    while (v < 100) { v = v * 2; e = e - 1; }
+    t = ((v - 100) * 100) / (v + 100);
+    t2 = mi_mul(t, t);
+    t3 = mi_mul(t2, t);
+    t5 = mi_mul(mi_mul(t3, t), t);
+    t7 = mi_mul(mi_mul(t5, t), t);
+    s = t + t3 / 3 + t5 / 5 + t7 / 7;
+    return 2 * s + (e * 693 + 5) / 10;   // ln(2) ~= 0.6931
+}
+
+int mi_log10(int a) {
+    if (a <= 0) { math_error = 1; return 0; }
+    return mi_muldiv(mi_ln(a), 2171, 5000);
+}
+
+// x^y for integer y (y is fixed-point, so 2.00 is 200).  Non-integer
+// exponents are rejected; see the limitations section above.
+int mi_pow(int base, int exp) {
+    int n;
+    int neg = 0;
+    int r = 100;
+    int b = base;
+    if (exp == 100) { return base; }
+    if (exp == 0) { return 100; }
+    if (base == 0 && exp < 0) { math_error = 1; return 0; }
+    n = exp / 100;
+    if (n * 100 != exp) { math_error = 1; return 0; }
+    if (n < 0) { neg = 1; n = 0 - n; }
+    while (n > 0) {
+        if (n & 1) { r = mi_mul(r, b); }
+        n = n / 2;
+        if (n > 0) { b = mi_mul(b, b); }
+    }
+    if (neg) { r = mi_inv(r); }
+    return r;
+}
+
+// sin(0..90 degrees) * 100.  A table avoids the fixed-point overflow of a
+// Taylor series (r^2 at 78.54 fixed exceeds the 16-bit range).
+int sin_tab[91] = {
+    0,2,3,5,7,9,10,12,14,16,17,19,21,22,24,26,28,29,31,33,
+    34,36,37,39,41,42,44,45,47,48,50,52,53,54,56,57,59,60,62,63,
+    64,66,67,68,69,71,72,73,74,75,77,78,79,80,81,82,83,84,85,86,
+    87,87,88,89,90,91,91,92,93,93,94,95,95,96,96,97,97,97,98,98,98,
+    99,99,99,99,100,100,100,100,100,100
+};
+
+int mi_sin_deg(int deg) {
+    unsigned int d = (unsigned int)deg;
+    int sign = 1;
+    int i, frac, v;
+    // Adding 36000 to a negative signed angle wraps back negative when the
+    // sum exceeds 32767.  Do the modulo in unsigned space instead.
+    if (deg < 0) { d = d + 36000; }
+    while (d >= 36000) { d = d - 36000; }
+    if (d >= 18000) { sign = 0 - sign; d = d - 18000; }
+    if (d > 9000) { d = 18000 - d; }
+    i = d / 100;
+    frac = d - i * 100;
+    if (i > 90) { i = 90; }
+    v = sin_tab[i];
+    if (i < 90) { v = v + ((sin_tab[i + 1] - v) * frac) / 100; }
+    if (sign < 0) { return 0 - v; }
+    return v;
+}
+
+int mi_cos_deg(int deg) { return mi_sin_deg(9000 - deg); }
+
+int mi_tan_deg(int deg) {
+    int c = mi_cos_deg(deg);
+    if (c == 0) { math_error = 1; return 0; }
+    return mi_div(mi_sin_deg(deg), c);
+}
+
+// SHIFT legends implemented as extra operations.
+int mi_cbrt(int a) {
+    int v = mi_abs(a);
+    int saved = math_error;
+    int lo = 0;
+    int hi = 689;             // 6.89^3 ~= 327.00 (the fixed-point ceiling)
+    int it = 0;
+    int mid, c, r;
+    math_error = 0;
+    while (it < 12) {
+        mid = (lo + hi) / 2;
+        c = mi_mul(mi_mul(mid, mid), mid);
+        if (c < v) { lo = mid; }
+        else { hi = mid; }
+        it = it + 1;
+    }
+    math_error = saved;
+    r = hi;                   // first midpoint with c >= v
+    if (a < 0) { return 0 - r; }
+    return r;
+}
+
+int mi_pow10(int a) { return mi_pow(1000, a); }
+int mi_exp(int a) { return mi_pow(272, a); }  // e^integer, e*100 ~= 272
+
+// Inverse trig by bisection on the degree angle.  Inputs and results are
+// hundredths: asin(0.50) -> 3000 means 30.00 degrees.
+int mi_asin_deg(int x) {
+    int sign = 1;
+    int v = x;
+    int lo = 0;
+    int hi = 9000;
+    int it = 0;
+    int mid;
+    if (v < 0) { sign = 0 - sign; v = 0 - v; }
+    if (v > 100) { v = 100; }
+    if (v == 100) { return 9000 * sign; }   // table saturates before 90 deg
+    while (it < 14) {
+        mid = (lo + hi) / 2;
+        if (mi_sin_deg(mid) < v) { lo = mid; } else { hi = mid; }
+        it = it + 1;
+    }
+    if (sign < 0) { return 0 - hi; }
+    return hi;
+}
+
+// acos(x) = 90 - asin(x) for x >= 0, 90 + asin(-x) for x < 0.  Reusing asin
+// keeps the endpoints exact and covers negative inputs (up to 180 degrees).
+int mi_acos_deg(int x) {
+    if (x > 100) { x = 100; }
+    if (x < -100) { x = -100; }
+    if (x < 0) { return 9000 + mi_asin_deg(0 - x); }
+    return 9000 - mi_asin_deg(x);
+}
+
+// Bisection on [0,90] for tan(v) >= x; returns the smallest such angle.
+int _atan_bisect(int v) {
+    int lo = 0;
+    int hi = 9000;
+    int it = 0;
+    int mid;
+    while (it < 14) {
+        mid = (lo + hi) / 2;
+        if (mi_tan_deg(mid) < v) { lo = mid; } else { hi = mid; }
+        it = it + 1;
+    }
+    return hi;
+}
+
+// For |x| > 1 use atan(x) = 90 - atan(1/x): the tan table is far coarser
+// near 90 degrees than near 0 degrees.
+int mi_atan_deg(int x) {
+    int sign = 1;
+    int v = mi_abs(x);
+    int r;
+    if (x < 0) { sign = 0 - sign; }
+    if (v > 30000) { v = 30000; }
+    if (v > 100) { r = 9000 - _atan_bisect(10000 / v); }
+    else { r = _atan_bisect(v); }
+    if (sign < 0) { return 0 - r; }
+    return r;
+}

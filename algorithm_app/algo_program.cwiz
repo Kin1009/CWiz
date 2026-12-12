@@ -1,0 +1,100 @@
+// algo_program.cwiz — compact token store for the Algorithm editor.
+//
+// A printed line such as "Go to 120,45" is 11 characters plus a line number.
+// In RAM the same line is 5 bytes: [cmd, x low, x high, y low, y high].
+// Move/Turn/Direction use the same 5-byte stride, leaving arg2 unused, so the
+// index arithmetic stays trivial.  20 lines fit in 0xD601..0xD664.
+
+#pragma once
+
+#include "algo_mem.cwiz"
+
+#define CMD_MOVE 1
+#define CMD_TURN 2
+#define CMD_DIR  3
+#define CMD_GOTO 4
+
+int prog_count(void) { return rb(ADDR_PROG); }
+
+int line_addr(int i) { return ADDR_PROG + 1 + i * LINE_STRIDE; }
+
+void prog_clear(void) {
+    int i;
+    for (i = 0; i <= MAX_LINES * LINE_STRIDE; i = i + 1) {
+        wb(ADDR_PROG + i, 0);
+    }
+    wb(ADDR_STATE + ST_COUNT, 0);
+}
+
+int prog_cmd(int i) {
+    if (i < 0 || i >= prog_count()) { return 0; }
+    return rb(line_addr(i));
+}
+
+int prog_arg1(int i) {
+    int a = line_addr(i) + 1;
+    return rb(a) | (rb(a + 1) << 8);
+}
+
+int prog_arg2(int i) {
+    int a = line_addr(i) + 3;
+    return rb(a) | (rb(a + 1) << 8);
+}
+
+void prog_write_line(int i, int cmd, int a1, int a2) {
+    int a = line_addr(i);
+    wb(a, cmd);
+    wb(a + 1, a1 & 255);
+    wb(a + 2, (a1 >> 8) & 255);
+    wb(a + 3, a2 & 255);
+    wb(a + 4, (a2 >> 8) & 255);
+}
+
+void prog_copy_line(int from, int to) {
+    int src = line_addr(from);
+    int dst = line_addr(to);
+    wb(dst, rb(src));
+    wb(dst + 1, rb(src + 1));
+    wb(dst + 2, rb(src + 2));
+    wb(dst + 3, rb(src + 3));
+    wb(dst + 4, rb(src + 4));
+}
+
+// Insert at i, shifting later lines down.  Returns 0 when the store is full.
+int prog_insert(int i, int cmd, int a1, int a2) {
+    int n = prog_count();
+    int j;
+    if (n >= MAX_LINES) { return 0; }
+    if (i < 0) { i = 0; }
+    if (i > n) { i = n; }
+    j = n;
+    while (j > i) {
+        prog_copy_line(j - 1, j);
+        j = j - 1;
+    }
+    prog_write_line(i, cmd, a1, a2);
+    wb(ADDR_PROG, n + 1);
+    wb(ADDR_STATE + ST_COUNT, n + 1);
+    return 1;
+}
+
+// Replace an existing line in place (no shift).
+void prog_replace(int i, int cmd, int a1, int a2) {
+    if (i < 0 || i >= prog_count()) { return; }
+    prog_write_line(i, cmd, a1, a2);
+}
+
+// Delete line i, shifting later lines up.  Returns 0 when i is out of range.
+int prog_delete(int i) {
+    int n = prog_count();
+    int j;
+    if (i < 0 || i >= n) { return 0; }
+    j = i;
+    while (j < n - 1) {
+        prog_copy_line(j + 1, j);
+        j = j + 1;
+    }
+    wb(ADDR_PROG, n - 1);
+    wb(ADDR_STATE + ST_COUNT, n - 1);
+    return 1;
+}

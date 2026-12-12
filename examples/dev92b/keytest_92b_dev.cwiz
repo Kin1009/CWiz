@@ -1,0 +1,50 @@
+// KeyTest — DEV fork for fx-92B Secondaire (CWII / hw_class_wiz_ii).
+//
+// Forked from /Volumes/Code/Wiz/examples/cwapplink/keytest_exitfix.cwiz.
+// The CY-23D original is a #cwapp (fx-580VN X / CY-23D, U16) firmware patch:
+// it restores firmware menu bytes at D0CE/D0D3/D121 and exits with exit().
+// None of that applies to the CWII plain-program target. This build is a
+// flat #for 880 image: it shows the RAW key() scan code in hex (no key text
+// labels), and makes a clean exit by returning from main() on HOME (48).
+//
+// Build:  wizc --target 880 -o keytest_92b_dev.bin keytest_92b_dev.cwiz
+#for 880
+
+int k;
+char buf[6];
+int i;
+int n;
+
+int print_ram(int x, int y, char *s) {
+    // Plain (non-firmware-patch) CWII build: string literals are in the same
+    // segment as the code, so print() is the correct bank-safe renderer.
+    print(x, y, s);
+    return x;
+}
+
+void main() {
+    while (1) {
+        k = key();
+        // HOME is scan code 48 (0x30) on the 880 / CWII key map (K_HOME).
+        // Returning from main() lands in the boot template's clean halt loop.
+        if (k == 48) {
+            clear();
+            print_ram(0, 0, "Bye");
+            render();
+            return;
+        }
+        if (k != -1) {
+            for (i = 3; i >= 0; i = i - 1) {
+                n = (k >> (i * 4)) & 15;
+                buf[3 - i] = (char)(n < 10 ? 48 + n : 65 + n - 10);
+            }
+            buf[4] = 32;
+            buf[5] = 0;
+            clear();
+            print_ram(0, 0, "KEY:");
+            print_ram(30, 0, buf);
+            render();
+        }
+        delay_ms(10);
+    }
+}

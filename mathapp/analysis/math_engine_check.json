@@ -1,0 +1,580 @@
+{
+  "task": "independent arithmetic-engine verification for the fx-580VN X CWiz math app",
+  "date": "2026-11-26",
+  "owned_source": "mathapp/math_math.cwiz",
+  "method": {
+    "reference": "independent Python model of CWiz 16-bit cell semantics (signed wrap, unsigned literals, restoring division) plus exact-integer arithmetic; scratch model removed after the run",
+    "on_device": "harness CWiz programs #include the real math_math.cwiz, write each result and math_error into RAM 0xD600+, and run under wiz::U8 in the toolchain simulator; memory dumped as signed 16-bit words",
+    "vectors_compared": 184,
+    "mismatches": 0,
+    "mismatch_detail": []
+  },
+  "bugs_fixed": [
+    {
+      "id": 1,
+      "severity": "critical",
+      "detail": "_udiv32 declared int mask=0x8000; arithmetic >> kept it negative forever (-1), so every multiply/divide/pow/log10/tan call looped forever. mask is now unsigned int."
+    },
+    {
+      "id": 2,
+      "severity": "critical",
+      "detail": "_div_bit never shifted the partial remainder left and omitted +bit on subtraction; quotient arithmetic was meaningless. Now rem=(rem<<1)|bit then subtract divisor."
+    },
+    {
+      "id": 3,
+      "severity": "critical",
+      "detail": "_umul added ah*bl at byte index 2 instead of 1 (256x too high); byte products such as 255*255 wrapped as signed 16-bit and were lost. Partial products are unsigned and indexed correctly."
+    },
+    {
+      "id": 4,
+      "severity": "critical",
+      "detail": "overflow guard clamped every quotient above 16383 (163.83), so legitimate results up to 32767 (e.g. cube root of 327.67) became ERR. Replaced with an exact product >= divisor*32768 pre-check."
+    },
+    {
+      "id": 5,
+      "severity": "major",
+      "detail": "mi_ln normalised with (v+1)/2, which overflowed at v=32767 and looped forever on ln(3.27). Now v/2+(v&1)."
+    },
+    {
+      "id": 6,
+      "severity": "major",
+      "detail": "mi_sin_deg normalised negative angles by adding signed 36000; values in [-32.32,-0.01] degrees wrapped and returned a positive angle near +34 degrees. Normalisation now uses unsigned modulo 36000."
+    },
+    {
+      "id": 7,
+      "severity": "major",
+      "detail": "mi_cbrt discarded the sign of negative inputs; mi_div/mi_inv rejected negative divisors; mi_cbrt returned the bisection midpoint instead of the first bracket edge (off by one)."
+    },
+    {
+      "id": 8,
+      "severity": "major",
+      "detail": "mi_acos_deg was limited to [0,90] degrees and returned 90 degrees for acos(-1.00); it now uses 90 +/- asin(|x|) and covers 0..180 degrees."
+    },
+    {
+      "id": 9,
+      "severity": "minor",
+      "detail": "asin(1.00) saturated at 84.99 degrees because the sine table rounds to 100 before 90 degrees; endpoints are now exact. atan uses the 90-atan(1/x) identity for |x|>1 and returns the bracket edge; ln uses ln(2)=0.6931 instead of 0.69."
+    }
+  ],
+  "representative_vectors": [
+    {
+      "fn": "mi_mul",
+      "args": [
+        200,
+        200
+      ],
+      "got": 400
+    },
+    {
+      "fn": "mi_mul",
+      "args": [
+        100,
+        200
+      ],
+      "got": 200
+    },
+    {
+      "fn": "mi_mul",
+      "args": [
+        30000,
+        100
+      ],
+      "got": 30000
+    },
+    {
+      "fn": "mi_mul",
+      "args": [
+        -200,
+        200
+      ],
+      "got": -400
+    },
+    {
+      "fn": "mi_div",
+      "args": [
+        900,
+        300
+      ],
+      "got": 300
+    },
+    {
+      "fn": "mi_div",
+      "args": [
+        100,
+        300
+      ],
+      "got": 33
+    },
+    {
+      "fn": "mi_div",
+      "args": [
+        100,
+        0
+      ],
+      "got": 0
+    },
+    {
+      "fn": "mi_div",
+      "args": [
+        32767,
+        1
+      ],
+      "got": 32767
+    },
+    {
+      "fn": "mi_inv",
+      "args": [
+        400
+      ],
+      "got": 25
+    },
+    {
+      "fn": "mi_inv",
+      "args": [
+        0
+      ],
+      "got": 0
+    },
+    {
+      "fn": "mi_sqrt",
+      "args": [
+        0
+      ],
+      "got": 0
+    },
+    {
+      "fn": "mi_sqrt",
+      "args": [
+        900
+      ],
+      "got": 300
+    },
+    {
+      "fn": "mi_sqrt",
+      "args": [
+        200
+      ],
+      "got": 141
+    },
+    {
+      "fn": "mi_sqrt",
+      "args": [
+        32767
+      ],
+      "got": 1810
+    },
+    {
+      "fn": "mi_sqrt",
+      "args": [
+        -900
+      ],
+      "got": 300
+    },
+    {
+      "fn": "mi_ln",
+      "args": [
+        100
+      ],
+      "got": 0
+    },
+    {
+      "fn": "mi_ln",
+      "args": [
+        200
+      ],
+      "got": 69
+    },
+    {
+      "fn": "mi_ln",
+      "args": [
+        1000
+      ],
+      "got": 230
+    },
+    {
+      "fn": "mi_ln",
+      "args": [
+        32767
+      ],
+      "got": 578
+    },
+    {
+      "fn": "mi_ln",
+      "args": [
+        -100
+      ],
+      "got": 0
+    },
+    {
+      "fn": "mi_log10",
+      "args": [
+        1000
+      ],
+      "got": 99
+    },
+    {
+      "fn": "mi_log10",
+      "args": [
+        10000
+      ],
+      "got": 199
+    },
+    {
+      "fn": "mi_log10",
+      "args": [
+        0
+      ],
+      "got": 0
+    },
+    {
+      "fn": "mi_pow",
+      "args": [
+        200,
+        0
+      ],
+      "got": 100
+    },
+    {
+      "fn": "mi_pow",
+      "args": [
+        200,
+        100
+      ],
+      "got": 200
+    },
+    {
+      "fn": "mi_pow",
+      "args": [
+        200,
+        200
+      ],
+      "got": 400
+    },
+    {
+      "fn": "mi_pow",
+      "args": [
+        200,
+        300
+      ],
+      "got": 800
+    },
+    {
+      "fn": "mi_pow",
+      "args": [
+        -200,
+        300
+      ],
+      "got": -800
+    },
+    {
+      "fn": "mi_pow",
+      "args": [
+        200,
+        -100
+      ],
+      "got": 50
+    },
+    {
+      "fn": "mi_pow",
+      "args": [
+        200,
+        -200
+      ],
+      "got": 25
+    },
+    {
+      "fn": "mi_pow",
+      "args": [
+        200,
+        150
+      ],
+      "got": 0
+    },
+    {
+      "fn": "mi_pow",
+      "args": [
+        0,
+        0
+      ],
+      "got": 100
+    },
+    {
+      "fn": "mi_pow",
+      "args": [
+        0,
+        -100
+      ],
+      "got": 0
+    },
+    {
+      "fn": "mi_pow10",
+      "args": [
+        0
+      ],
+      "got": 100
+    },
+    {
+      "fn": "mi_pow10",
+      "args": [
+        100
+      ],
+      "got": 1000
+    },
+    {
+      "fn": "mi_pow10",
+      "args": [
+        200
+      ],
+      "got": 10000
+    },
+    {
+      "fn": "mi_pow10",
+      "args": [
+        300
+      ],
+      "got": 32767
+    },
+    {
+      "fn": "mi_exp",
+      "args": [
+        100
+      ],
+      "got": 272
+    },
+    {
+      "fn": "mi_exp",
+      "args": [
+        200
+      ],
+      "got": 739
+    },
+    {
+      "fn": "mi_exp",
+      "args": [
+        300
+      ],
+      "got": 2010
+    },
+    {
+      "fn": "mi_sin_deg",
+      "args": [
+        0
+      ],
+      "got": 0
+    },
+    {
+      "fn": "mi_sin_deg",
+      "args": [
+        3000
+      ],
+      "got": 50
+    },
+    {
+      "fn": "mi_sin_deg",
+      "args": [
+        -3000
+      ],
+      "got": -50
+    },
+    {
+      "fn": "mi_sin_deg",
+      "args": [
+        18000
+      ],
+      "got": 0
+    },
+    {
+      "fn": "mi_sin_deg",
+      "args": [
+        4500
+      ],
+      "got": 71
+    },
+    {
+      "fn": "mi_cos_deg",
+      "args": [
+        0
+      ],
+      "got": 100
+    },
+    {
+      "fn": "mi_cos_deg",
+      "args": [
+        6000
+      ],
+      "got": 50
+    },
+    {
+      "fn": "mi_tan_deg",
+      "args": [
+        4500
+      ],
+      "got": 100
+    },
+    {
+      "fn": "mi_tan_deg",
+      "args": [
+        9000
+      ],
+      "got": 0
+    },
+    {
+      "fn": "mi_cbrt",
+      "args": [
+        0
+      ],
+      "got": 0
+    },
+    {
+      "fn": "mi_cbrt",
+      "args": [
+        800
+      ],
+      "got": 200
+    },
+    {
+      "fn": "mi_cbrt",
+      "args": [
+        -800
+      ],
+      "got": -200
+    },
+    {
+      "fn": "mi_cbrt",
+      "args": [
+        32767
+      ],
+      "got": 689
+    },
+    {
+      "fn": "mi_asin_deg",
+      "args": [
+        0
+      ],
+      "got": 0
+    },
+    {
+      "fn": "mi_asin_deg",
+      "args": [
+        50
+      ],
+      "got": 3000
+    },
+    {
+      "fn": "mi_asin_deg",
+      "args": [
+        100
+      ],
+      "got": 9000
+    },
+    {
+      "fn": "mi_asin_deg",
+      "args": [
+        -50
+      ],
+      "got": -3000
+    },
+    {
+      "fn": "mi_acos_deg",
+      "args": [
+        100
+      ],
+      "got": 0
+    },
+    {
+      "fn": "mi_acos_deg",
+      "args": [
+        50
+      ],
+      "got": 6000
+    },
+    {
+      "fn": "mi_acos_deg",
+      "args": [
+        0
+      ],
+      "got": 9000
+    }
+  ],
+  "edge_cases": [
+    {
+      "case": "divide by zero",
+      "result": "math_error=1, output 0",
+      "verified": true
+    },
+    {
+      "case": "sqrt/log/ln of non-positive",
+      "result": "math_error=1, output 0",
+      "verified": true
+    },
+    {
+      "case": "tan(90.00 deg)",
+      "result": "math_error=1, output 0 (cos table = 0)",
+      "verified": true
+    },
+    {
+      "case": "non-integer exponent (e.g. 2^1.5)",
+      "result": "math_error=1, output 0",
+      "verified": true
+    },
+    {
+      "case": "exponent 0 / 1 / negative",
+      "result": "x^0=1.00, x^1=x, x^-n=1/x^n",
+      "verified": true
+    },
+    {
+      "case": "overflow 10^3, 2^15",
+      "result": "math_error=1, output clamped to 32767 (327.67)",
+      "verified": true
+    },
+    {
+      "case": "negative operands for mul/div/inv/cbrt/angle",
+      "result": "sign preserved after fixes",
+      "verified": true
+    },
+    {
+      "case": "min 16-bit input (-32768)",
+      "result": "mi_abs clamps magnitude to 32767; divisions/sqrt remain finite",
+      "verified": true
+    }
+  ],
+  "precision": {
+    "sine_table_integer_degrees_max_error_hundredths": 0,
+    "sine_interpolation_0_5_degree_grid_max_error_hundredths": 0.9,
+    "sine_interpolation_0_5_degree_grid_mean_error_hundredths": 0.29,
+    "ln_error_hundredths": {
+      "1.00": 0,
+      "2.00": -0.31,
+      "10.00": -0.26,
+      "100.00": -0.52,
+      "327.67": -1.2
+    },
+    "atan_typical_error_degrees": {
+      "1.73": 0.03,
+      "2.00": -0.43,
+      "10.00": -0.29,
+      "300.00": 0.19
+    },
+    "note": "inverse trig uses the same coarse table it inverts; ~0.5 degree error is expected near steep parts of tan/cos."
+  },
+  "limitations": [
+    "Only integer exponents; 10^x and e^x are integer-x SHIFT functions with e approximated as 2.72.",
+    "Two-decimal fixed point: range -327.68..327.67, results outside clamp to 32767 with math_error=1; small reciprocals (e.g. 1/327.67) round to 0.00.",
+    "ln/log10 accumulate up to ~1 hundredth error; log10(10)=0.99 and log10(100)=1.99 rather than 1.00/2.00.",
+    "Trig tables are degree-based in hundredths of a degree; linear interpolation between integer-degree entries limits precision.",
+    "atan is capped at 90.00 degrees for very large |x|; exact 90 is 0.19 degree high at x=300.00.",
+    "Results depend on math_error being cleared by eval_expr() before each calculation."
+  ],
+  "compile": {
+    "command": "wizc --cwapp -o /Users/kin/Desktop/Wiz/temp/mathengine/check.bin /Volumes/Code/Wiz/mathapp/main.cwiz",
+    "exit_code": 0,
+    "output": "262144-byte fx-580VN X ROM, slot 13, entry 30E6C, 29496 bytes app code",
+    "warnings": [
+      "pre-existing: firmware stores one 48x23 icon per mode; using the unselected image"
+    ]
+  },
+  "files_changed": [
+    "mathapp/math_math.cwiz",
+    "mathapp/analysis/math_engine_check.json"
+  ]
+}

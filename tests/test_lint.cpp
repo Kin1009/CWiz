@@ -108,7 +108,7 @@ void wt::run_lint() {
     {
         auto d = lint("#for 880\n#cwapp\nint main() { return 0; }\n");
         check("lint: #cwapp after the wrong target",
-              has(d, "compile") && find_rule(d, "compile")->line == 2);
+              has(d, "preproc/cwapp-order") && find_rule(d, "preproc/cwapp-order")->line == 2);
     }
     {
         auto d = lint("#for 580\n#cwapp\n#slot 3\nint main() { return 0; }\n", "t.cwiz", "cwapp");
@@ -120,13 +120,51 @@ void wt::run_lint() {
         check("lint: #slot before #cwapp", has(d, "preproc/slot-order"));
     }
     {
-        auto d = lint("#for 580\n#cwapp\n#slot 13\nint main() { return 0; }\n", "t.cwiz", "cwapp");
-        check("lint: #slot outside 1..12", has(d, "preproc/slot-range"));
+        auto d = lint("#for 580\n#cwapp\n#slot 25\nint main() { return 0; }\n", "t.cwiz", "cwapp");
+        check("lint: #slot outside 1..24", has(d, "preproc/slot-range"));
     }
     {
         auto d = lint("#for 580\n#cwapp\n#slot 2\n#slot 3\nint main() { return 0; }\n", "t.cwiz",
                       "cwapp");
         check("lint: duplicate #slot", has(d, "preproc/duplicate-slot"));
+    }
+
+    // #patch sources: a patch target makes #slot legal just like #cwapp.  The
+    // IDE calls lint_source with its selected target ("cw" below), so these
+    // also cover pre-selecting the relocation target for the compiler pass.
+    {
+        auto d = lint("#for 580\n#patch cwreloc1\n#slot 2\n"
+                      "int main() { return 0; }\n", "t.cwiz", "cw");
+        check("lint: #patch cwreloc1 + #slot 2 is clean", d.empty(),
+              d.empty() ? "" : d[0].rule + ": " + d[0].message);
+    }
+    {
+        auto d = lint("#for 580\n#patch cwreloc1 addf4table // two tokens\n#slot 2\n"
+                      "int main() { return 0; }\n", "t.cwiz", "cw");
+        check("lint: #patch accepts several tokens and a trailing comment", d.empty(),
+              d.empty() ? "" : d[0].rule + ": " + d[0].message);
+    }
+    {
+        auto d = lint("#for 580\n#patch cwreloc1\n#patch addf4table\n#slot 2\n"
+                      "int main() { return 0; }\n", "t.cwiz", "cw");
+        check("lint: #patch tokens on separate lines are clean", d.empty(),
+              d.empty() ? "" : d[0].rule + ": " + d[0].message);
+    }
+    {
+        auto d = lint("#for 580\n#patch no_such_target\nint main() { return 0; }\n",
+                      "t.cwiz", "cw");
+        const auto* hit = find_rule(d, "preproc/patch-target");
+        check("lint: unknown #patch token is an error",
+              hit && hit->severity == wiz::LintSeverity::Error &&
+                  hit->hint.find("cwreloc1") != std::string::npos &&
+                  hit->hint.find("addf4table") != std::string::npos,
+              hit ? hit->message + " / " + hit->hint : "no diagnostic");
+    }
+    {
+        auto d = lint("#for 580\n#slot 2\n#patch cwreloc1\n"
+                      "int main() { return 0; }\n", "t.cwiz", "cw");
+        const auto* hit = find_rule(d, "preproc/slot-order");
+        check("lint: #slot before #patch still errors", hit && hit->line == 2);
     }
 
     // ROP directives are handled by the ROP backend, not the ordinary CWiz

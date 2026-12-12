@@ -941,6 +941,91 @@ void wt::run_rop() {
               rsc_simple);
     }
 
+    // ---------------------------------------------------------------- keytable4 ER4 base
+    // The 0x1939E pivot pops PC from [ER4 + 0x32 + 4 + 8] = [ER4 + 62].
+    // A high-level chain has no launcher `pop xr4` preamble, so keytable4 must
+    // establish ER4 = execution base itself before the pivot.
+    {
+        const auto wide = wiz::build_rop(
+            "#rop\n#for 580\n#org E9E0\n#launcher common\n"
+            "int main() {\n"
+            "  getkey();\n"
+            "  keytable4(0x0480, 0x0000, 0x0000, up, 0x0000, 0x0000, 0x0000, loop);\n"
+            "up: render(); goto loop;\n"
+            "loop: goto loop;\n"
+            "}\n", "580");
+        check("rop: keytable4 builds with an ER4 base", wide.ok, wide.error);
+        const size_t pop_er4 = find_seq(wide.bytes, word(0x250A6));
+        const size_t pivot = find_seq(wide.bytes, word(0x1939E));
+        check("rop: keytable4 establishes ER4 before the 1939E pivot",
+              wide.ok && pop_er4 != kNoPos && pivot != kNoPos && pop_er4 < pivot &&
+                  at(wide.bytes, pop_er4 + 4, 2) == seq({0x30, 0xD7}),
+              wiz::fmt("pop_er4=%zu pivot=%zu", pop_er4, pivot));
+        check("rop: keytable4 still uses 1C2C0 and adr_of[-62] targets",
+              wide.ok && has_seq(wide.bytes, word(0x1C2C0)) &&
+                  wide.log.find("ER4 base [D730]") != std::string::npos,
+              wide.log);
+
+        std::string err3;
+        const std::string wide_rsc = wiz::rop_to_rsc(wide, err3);
+        const bool er4_line =
+            wide_rsc.find("    er4 = eval(adr(main) + dist.main)") != std::string::npos ||
+            (wide_rsc.find("    pop er4") != std::string::npos &&
+             wide_rsc.find("hex 30 d7") != std::string::npos);
+        check("rop: keytable4 RAC source sets ER4 from the execution base",
+              err3.empty() && er4_line &&
+                  (wide_rsc.find("    sp = er4, sp+=32h, pop xr4, pop qr8") !=
+                       std::string::npos ||
+                   wide_rsc.find("call 1939e") != std::string::npos) &&
+                  (wide_rsc.find("adr_of [-62] up") != std::string::npos ||
+                   wide_rsc.find("eval(adr(up) - 62)") != std::string::npos),
+              wide_rsc);
+    }
+
+    // ---------------------------------------------------------------- loop-safe key read
+    // The OS overwrites the execution copy at D730 while it services the
+    // blocking key read.  A looping ROP program must refresh it on every
+    // iteration, and `loop_restore` must repair LR before looping back
+    // (`restore`'s `di, rt` returns through a stale LR and leaves the chain).
+    {
+        const auto looping = wiz::build_rop(
+            "#rop\n#for 580\n#org E9E0\n#launcher common\n"
+            "int k;\n"
+            "void main() {\n"
+            "  setlr(); setsfr();\n"
+            "read_input:\n"
+            "  restore_payload();\n"
+            "  k = getscankey();\n"
+            "  keytable(0x0480, up, 0x0000, restore);\n"
+            "up: render(); goto restore;\n"
+            "restore:\n"
+            "  loop_restore();\n"
+            "}\n", "580");
+        check("rop: loop-safe key read builds", looping.ok, looping.error);
+        std::string err4;
+        const std::string loop_rsc = wiz::rop_to_rsc(looping, err4);
+        size_t copies = 0, pos = 0;
+        while ((pos = loop_rsc.find("51 94 30 30", pos)) != std::string::npos) {
+            ++copies;
+            pos += 11;
+        }
+        check("rop: loop-safe key read refreshes the payload each iteration",
+              looping.ok && err4.empty() && copies >= 2 &&
+                  (loop_rsc.find("sp = er14, pop er14") != std::string::npos ||
+                   loop_rsc.find("call 20d60") != std::string::npos) &&
+                  (loop_rsc.find("adr(read_input) - 0x2") != std::string::npos ||
+                   loop_rsc.find("adr(read_input) - 2") != std::string::npos),
+              wiz::fmt("copies=%zu %s", copies, err4.c_str()));
+        size_t gadgets = 0;
+        for (size_t i = 0; i + 4 <= looping.bytes.size(); ++i)
+            if (looping.bytes[i] == 0x51 && looping.bytes[i + 1] == 0x94 &&
+                looping.bytes[i + 2] == 0x00 || looping.bytes[i + 2] == 0x30)
+                ++gadgets;
+        check("rop: loop-safe payload contains both memcpy refresh words",
+              looping.ok && gadgets >= 2,
+              wiz::fmt("09451 words=%zu", gadgets));
+    }
+
     // ---------------------------------------------------------------- raw-rsc
     {
         std::string raw, err;
@@ -1124,6 +1209,17 @@ void wt::run_rop() {
                           sha256_hex(passthrough.launcher) ==
                               "d47950caf9b6e48d5a8e7097ad3eefc411baa5b31751cf2e4a97d3b2d9be95d0",
                       passthrough.error);
+                // Byte-for-byte regression against the pinned reference: this
+                // catches single-word emitter regressions (e.g. 09450 vs the
+                // hardware-verified 09451) even when a length check passes.
+                check("rop: high-level arrow_keys is byte-identical to the reference RAC",
+                      arrow.ok && passthrough.ok &&
+                          arrow.payload == passthrough.payload &&
+                          arrow.launcher == passthrough.launcher &&
+                          arrow.payload.size() == 232 && arrow.launcher.size() == 36,
+                      wiz::fmt("payload %zu/%zu launcher %zu/%zu", arrow.payload.size(),
+                               passthrough.payload.size(), arrow.launcher.size(),
+                               passthrough.launcher.size()));
                 std::filesystem::remove(raw_rsc, ec2);
             }
         }

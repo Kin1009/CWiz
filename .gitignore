@@ -55,3 +55,7 @@ plan.md
 
 # ------------------------------------------------------------------ optional RAC backend (GPL-3.0, fetched by tools/fetch_rac.sh)
 /tools/rac-compiler/
+
+# ------------------------------------------------------------------ local caches / test output
+/Testing/
+/tools/ccache/

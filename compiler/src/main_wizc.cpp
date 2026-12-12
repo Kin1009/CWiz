@@ -34,12 +34,22 @@ static const char* DOC =
     "patched into the built-in 580 ROM automatically; #slot n chooses the menu slot\n"
     "(1..12, default 2).  The .bin is then a complete, runnable 256 KB ROM.\n"
     "\n"
+    "A CWiz source with '#patch cwreloc1' is instead compiled at origin 0 with\n"
+    "rom_seg=1 (DSRI #1 prefixes), relocated into a safe code cave discovered by\n"
+    "signature/structural scanning of the base ROM, and installed in the menu slot\n"
+    "given by #cwapp N / #slot N (default 2).  The .bin is a complete patched ROM;\n"
+    "a .patch.json descriptor records every discovered address.  '#patch addf4table'\n"
+    "adds the Vietnamese F4xx glyph tables.  Both tokens may share one #patch line\n"
+    "or use separate lines.  The base ROM comes from --rom or is auto-detected\n"
+    "(CY-23D for cwreloc1).  No ROM addresses are hardcoded in the compiler.\n"
+    "\n"
     "    wizc [options] file...\n"
     "    wizc [options] project.cwapplink -o rom.bin\n"
     "\n"
     "Options:\n"
     "  -o FILE              write the ROM image to FILE\n"
-    "  --target MODEL       target calculator: 580 or 880   (default: by source)\n"
+    "  --target MODEL       target calculator: 580, 880 or cy23d (default: by source)\n"
+    "  --model MODEL        alias for --target (accepts cy23d for #rop sources)\n"
     "  --cwapp              force the fx-580VN X firmware app target (implies 580)\n"
     "  --rom FILE           base firmware for #cwapp / .cwapplink (default: bundled 580)\n"
     "  --force             overwrite non-blank code blocks / patch space\n"
@@ -65,7 +75,8 @@ static const char* DOC =
     "\n"
     "Targets:\n"
     "  580   ML620906  nX-U16/100  192x63  1 bitplane\n"
-    "  880   ML620909  nX-U8/100   192x64  2 bitplanes\n";
+    "  880   ML620909  nX-U8/100   192x64  2 bitplanes\n"
+    "  cy23d ML620906  nX-U16/100  192x63  (ROP via tools/rac-compiler/cy23d)\n";
 
 static std::string target_desc(const std::string& name) {
     if (name == "cw") return "580 ML620906 nX-U16/100";
@@ -79,12 +90,39 @@ static std::string resolve_target(const Cli& args, Diag& d, const std::string& s
     if (args.has("target")) {
         auto name = canonical(args.value("target"));
         if (!name || *name == "cwapp")
-            d.fatal(fmt("unknown target '%s' (use 580 or 880)", args.value("target").c_str()));
+            d.fatal(fmt("unknown target '%s' (use 580, 880 or cy23d)",
+                        args.value("target").c_str()));
         return *name;
     }
     if (!src.empty()) {
         bool ok = false;
         std::string text = read_text_file(src, &ok);
+        // #patch selects the build target before compilation: the blob must be
+        // compiled at origin 0 with the relocation target's DSRI bank.
+        // A #rop source is routed before CWiz preprocessing; running the
+        // #patch probe on it would reject the ROP-only directives (#rop,
+        // #org, #launcher) before the backend is selected.
+        if (ok && !source_is_rop(text) && language_of(src, args.value("lang")) == "cwiz") {
+            try {
+                std::string pt = cwiz_patch_target(text, src);
+                if (!pt.empty()) {
+                    if (args.has("cwapp"))
+                        d.fatal("#patch cannot be combined with --cwapp", src);
+                    if (args.has("target")) {
+                        auto requested = canonical(args.value("target"));
+                        if (!requested || *requested != pt)
+                            d.fatal(fmt("#patch %s needs --target %s (or no --target)",
+                                        pt.c_str(), pt.c_str()), src);
+                    }
+                    return pt;
+                }
+            } catch (const CompileError& e) {
+                CwizPos p = cwiz_error_pos(src, e.line);
+                d.fatal(e.what(), p.file, p.line, e.col);
+            } catch (const std::exception& e) {
+                d.fatal(e.what(), src);
+            }
+        }
         std::vector<std::string> declared;
         if (ok) {
             try {
@@ -160,7 +198,11 @@ static std::string rop_launcher_hex(const std::vector<uint8_t>& bytes) {
 static bool compile_rop_one(const std::string& src, const Cli& args, Diag& d,
                             const std::string& text) {
     std::string target = resolve_target(args, d, src);
-    const std::string model = target == "880" || target == "cwii" ? "880" : "580";
+    // CY-23D is an nX-U16/100 sibling of the 580 but has its own RAC model
+    // directory; keep its name distinct so `cy23d/` gadgets are selected.
+    const std::string model = target == "880" || target == "cwii"
+                                  ? "880"
+                                  : (target == "cy23d" ? "cy23d" : "580");
     const std::string lang = language_of(src, args.value("lang"));
     const bool emit_rsc = args.has("emit_rsc");
 
@@ -187,7 +229,7 @@ static bool compile_rop_one(const std::string& src, const Cli& args, Diag& d,
         }
         if (!write_text_file(rsc_path, rsc)) d.fatal("cannot write output: " + rsc_path);
         d.note(fmt("RAC source: compile with rac.py %s",
-                   model == "880" ? "880btg" : "580vnx"),
+                   model == "880" ? "880btg" : (model == "cy23d" ? "cy23d" : "580vnx")),
                src);
         const bool tty = stdout_is_tty();
         std::fputs(fmt("%s %s -> %s\n", paint("RSC", style::OK, tty).c_str(),
@@ -195,7 +237,8 @@ static bool compile_rop_one(const std::string& src, const Cli& args, Diag& d,
                        .c_str(),
                    stdout);
         std::fputs(fmt("    [RAC source %s] run rac.py %s to produce the payload\n",
-                       model.c_str(), model == "880" ? "880btg" : "580vnx")
+                       model.c_str(),
+                       model == "880" ? "880btg" : (model == "cy23d" ? "cy23d" : "580vnx"))
                        .c_str(),
                    stdout);
         return true;
@@ -271,6 +314,29 @@ static std::vector<uint8_t> cwapp_base_rom(const Cli& args, Diag& d) {
     return std::vector<uint8_t>(kFx580VnRom, kFx580VnRom + kFx580VnRomSize);
 }
 
+// Base firmware for a #patch build: --rom FILE, otherwise auto-detected next
+// to the toolchain (CY-23D for cwreloc1, the bundled 580 for cwreloc).  This is
+// a file-location default, never a ROM address constant.
+static std::vector<uint8_t> patch_base_rom(const Cli& args, Diag& d,
+                                           const std::string& target) {
+    if (args.has("rom")) return cwapp_base_rom(args, d);
+    std::vector<std::string> cands;
+    if (target == "cwreloc1") {
+        cands.push_back(data_dir() + "/../CY-23D/rom.bin");
+        cands.push_back(data_dir() + "/CY-23D/rom.bin");
+        if (const char* root = std::getenv("WIZ_ROOT"))
+            cands.push_back(std::string(root) + "/CY-23D/rom.bin");
+    }
+    for (const std::string& p : cands) {
+        bool ok = false;
+        std::vector<uint8_t> rom = read_binary_file(p, &ok);
+        if (ok) return rom;
+    }
+    if (target == "cwreloc")
+        return std::vector<uint8_t>(kFx580VnRom, kFx580VnRom + kFx580VnRomSize);
+    d.fatal(fmt("cannot auto-detect a base ROM for #patch %s; pass --rom FILE", target.c_str()));
+}
+
 static bool compile_link(const std::string& src, const Cli& args, Diag& d) {
     if (args.has("target") && canonical(args.value("target")) == std::string("cwii"))
         d.fatal("a .cwapplink project builds fx-580VN X app code; the fx-880BTG has no "
@@ -318,11 +384,28 @@ static bool compile_one(const std::string& src, const Cli& args, Diag& d) {
     }
 
     std::string target = resolve_target(args, d, src);
+    const bool asm_only = args.has("asm_only");
+
+    // A `#patch <target>` source takes the shared compile+relocate path so this
+    // CLI and the in-process IDE toolchain patch ROMs identically.  The target
+    // is pre-selected here (before compilation) just like in resolve_target().
+    std::string patch_target;
+    if (language_of(src, args.value("lang")) == "cwiz")
+        patch_target = cwiz_patch_target(source_text, src);
 
     BuildResult br;
+    std::string patch_descriptor;
+    std::vector<std::string> patch_notes;
+    std::vector<std::string> patch_warnings;
     try {
-        PathBuild pb = build_path(src, target, args.value("lang"));
-        br = pb.r;
+        if (!patch_target.empty() && !asm_only) {
+            std::vector<uint8_t> base = patch_base_rom(args, d, patch_target);
+            br = build_patched_cwiz(source_text, src, base, patch_descriptor,
+                                    patch_notes, patch_warnings);
+        } else {
+            PathBuild pb = build_path(src, target, args.value("lang"));
+            br = pb.r;
+        }
     } catch (const SectionError& e) {
         d.error(e.what(), src);
         return false;
@@ -344,7 +427,6 @@ static bool compile_one(const std::string& src, const Cli& args, Diag& d) {
     std::string bin_path, asm_path;
     output_paths(src, args.value("output"), bin_path, asm_path);
     const Target& tg = get_target(target.empty() ? DEFAULT_TARGET : target);
-    const bool asm_only = args.has("asm_only");
 
     // A #cwapp program is patched into the built-in fx-580VN X ROM right here,
     // so the .bin is a complete image that wizrun can load directly.
@@ -377,6 +459,25 @@ static bool compile_one(const std::string& src, const Cli& args, Diag& d) {
         br.rom = std::move(pr.rom);
         patched = true;
         patched_slot = pr.slot;
+    }
+
+    // `#patch <target>`: build_patched_cwiz() already relocated the blob into
+    // the base ROM.  Only CLI-specific reporting and file output remain here.
+    if (!patch_target.empty()) {
+        if (asm_only) {
+            d.note(fmt("#patch %s: writing the origin-0 blob only (-S); no ROM patch",
+                       patch_target.c_str()), src);
+        } else {
+            for (const std::string& w : patch_warnings) d.warning(w, src);
+            for (const std::string& line : patch_notes) d.note(line, src);
+            patched = true;
+            patched_slot = br.cwapp_extra ? br.cwapp_slot
+                                          : (br.cwapp_replace_slot ? br.cwapp_replace_slot : br.slot);
+            std::string desc = splitext_root(bin_path) + ".patch.json";
+            if (!write_text_file(desc, patch_descriptor))
+                d.fatal("cannot write output: " + desc);
+            d.note("patch descriptor: " + desc, src);
+        }
     }
 
     try {
@@ -412,6 +513,7 @@ int main(int argc, char** argv) {
         {"-o", "output", true},
         {"--output", "output", true},
         {"--target", "target", true},
+        {"--model", "target", true},
         {"--cwapp", "cwapp"},
         {"--rom", "rom", true},
         {"--force", "force"},

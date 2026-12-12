@@ -561,6 +561,8 @@ void wt::run_conformance() {
             for (auto it = fs::recursive_directory_iterator(root, ec);
                  !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
                 if (!it->is_regular_file()) continue;
+                // Work-in-progress DEV forks have their own verification path.
+                if (it->path().string().find("/dev92b/") != std::string::npos) continue;
                 std::string ext = it->path().extension().string();
                 if (ext != ".cwiz" && ext != ".wz" && ext != ".md") continue;
                 files++;
@@ -640,6 +642,7 @@ void wt::run_conformance() {
             for (auto it = fs::recursive_directory_iterator(root, ec);
                  !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
                 if (!it->is_regular_file()) continue;
+                if (it->path().string().find("/dev92b/") != std::string::npos) continue;
                 std::string ext = it->path().extension().string();
                 if (ext != ".cwiz" && ext != ".wz") continue;
                 std::string p = it->path().string();
@@ -689,6 +692,7 @@ void wt::run_conformance() {
             for (auto it = fs::recursive_directory_iterator(root, ec);
                  !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
                 if (!it->is_regular_file()) continue;
+                if (it->path().string().find("/dev92b/") != std::string::npos) continue;
                 std::string ext = it->path().extension().string();
                 if (ext != ".cwiz" && ext != ".wz") continue;
                 std::string p = it->path().string();

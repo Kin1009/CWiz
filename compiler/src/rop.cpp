@@ -57,6 +57,38 @@
 
 namespace wiz {
 
+// ---- ROP model helpers ----------------------------------------------------
+namespace {
+// CY-23D is an nX-U16/100 sibling of the 580: it reuses the 580 gadget
+// *semantics* (and therefore the compiler's gadget DB) but its RAC model
+// directory has converted gadget addresses.  Keep the model name distinct so
+// the RAC `cy23d/` model is selected, while 580/880 stay byte-for-byte intact.
+inline bool rop_is_880(const std::string& m) { return m == "880"; }
+inline bool rop_is_cy23d(const std::string& m) { return m == "cy23d"; }
+inline std::string rop_db_model(const std::string& m) {
+    return rop_is_880(m) ? "880" : "580";
+}
+inline std::string rac_model_dir(const std::string& m) {
+    return rop_is_880(m) ? "880btg" : (rop_is_cy23d(m) ? "cy23d" : "580vnx");
+}
+inline uint32_t rop_default_org(const std::string& m) {
+    if (rop_is_880(m)) return 0xE330u;
+    if (rop_is_cy23d(m)) return 0xE9D4u;  // cwapp stack/inject scratch E9D4-ED7F
+    return 0xE9E0u;
+}
+// The CY-23D program input area is D180: CY-23D ROM 0xDBE6 clears it with the
+// same `ST R0,D180` as the 580 firmware, and the community launcher lives in
+// that input area on both targets.  `#launcher <address>` overrides this.
+inline uint32_t rop_default_launcher_base(const std::string& m) {
+    return rop_is_880(m) ? 0x9268u : 0xD180u;
+}
+// RAC `call` target of the BL-memcpy wrapper used by the common launcher.
+// CY-23D's wrapper (BL 2F980; POP ER0; POP PC) is at 0x0A558, not 0x09451.
+inline std::string rac_memcpy_wrapper(const std::string& m) {
+    return rop_is_cy23d(m) ? "0A558" : "09451";
+}
+} // namespace
+
 // ---- C-RAM-37 placement guards (read the C1 13-entry Target map) ----------
 namespace {
 static bool placement_fail(std::string* why, const char* text) {
@@ -828,7 +860,9 @@ std::vector<std::string> stdlib_candidates(const std::string& name) {
     else if (k == "wait_shift" || k == "waitshift" || k == "wait") push({"waitshift"});
     else if (k == "wait_shift_striped" || k == "waitshift_striped") push({"waitshift_striped"});
     else if (k == "render_bitmap") push({"render_bitmap"});
-    else if (k == "get_key" || k == "key") push({"getkey","getkeycode","getscancode","cvt_key"});
+    // getkeycode in the C++ DB (0x2F5E8) is a PUSH LR prologue, not a ROP entry.
+    // The ROP entry is 0x2F5EA = "getkey". Never expose the prologue to chains.
+    else if (k == "get_key" || k == "key") push({"getkey","getscancode","cvt_key"});
     else if (k == "is_key_pressed" || k == "check_key") push({"check_any_key_pressed__"});
     else if (k == "wait_key" || k == "pause") push({"diagnostic_wait_key"});
     else if (k == "mem_copy" || k == "memcpy") push({"memcpy","smart_strcpy","memmove"});
@@ -953,9 +987,15 @@ struct ChainRow {
 struct KeyTableEntry {
     uint16_t key = 0;
     std::string label;
+    // 4-word (community/ea_switchcase) ABI: (key, marker, param, target).
+    // 0 => the legacy 2-word cmp_ea ABI (target biased by -2).
+    bool wide = false;
+    uint16_t marker = 0;
+    uint16_t param = 0;
 };
 struct KeyTable {
     size_t addr_pos = 0;   // where the dispatch sequence stores the table address
+    bool wide = false;     // use 1C2C0/ea_switchcase dispatch, target bias -62
     std::vector<KeyTableEntry> entries;
 };
 
@@ -968,7 +1008,8 @@ struct Emitter {
     uint32_t next_alloc = 0xE800;
     std::map<std::string, size_t> labels;
     std::set<std::string> explicit_labels;  // source labels, for duplicate detection
-    std::vector<std::pair<size_t, std::string>> patches;
+    struct PatchRef { size_t pos; std::string label; int32_t bias = -2; };
+    std::vector<PatchRef> patches;
     std::vector<size_t> key_call_sites;      // chain words to patch with __rop_key
     std::vector<size_t> restore_len_pos;     // FE <code> bytes in restore blocks
     int key_routine_offset = -1;
@@ -1324,11 +1365,16 @@ struct Emitter {
         out.push_back((uint8_t)((home >> 8) & 0xFF));
         out.push_back((uint8_t)(data_home & 0xFF));
         out.push_back((uint8_t)((data_home >> 8) & 0xFF));
+        // The hardware-verified arrow_keys reference uses 0x09451 here
+        // (RAC `call 09451`).  Keep the byte-exact address so the high-level
+        // emitter reproduces the pinned 232-byte payload.
         emit_gadget(out, 0x09451);
         restore_len_pos.push_back(out.size());
         out.push_back(0xFE);
         out.push_back(0x01);
-        emit_gadget(out, 0x10742);
+        // 0x10742 is absent from the C++ DB (pop er14 resolves to 0x15C78).
+        // Use the named gadget so this path matches the launcher fallback.
+        call("pop er14");
         const uint32_t target = home + (uint32_t)loop_offset - 2;
         out.push_back((uint8_t)(target & 0xFF));
         out.push_back((uint8_t)((target >> 8) & 0xFF));
@@ -1455,6 +1501,66 @@ struct Emitter {
         out.push_back(0);
         key_call_sites.push_back(pos);
         log += "  ; key() -> direct matrix scan\n";
+    }
+
+    // keytable4(key, marker, param, label, ...): community 4-word ABI.
+    // Uses cmp_ea + 0x1C2C0 (qr0=[ea]; lea D002H; [ea]=qr0) and the
+    // sp=er4,sp+=32h,pop xr4,pop qr8 pivot (0x1939E).  Table entries are
+    // 4 words (key, marker, param, target) and the target bias is -62
+    // because LEAVE pops 8 words + 4 words of registers.
+    //
+    // The pivot reads its PC from [ER4 + 0x32 + 4 + 8] = [ER4 + 62].  The
+    // community launcher establishes ER4 with `pop xr4` before copying the
+    // payload (dst, length, src, ret), and the dispatch itself re-establishes
+    // ER4 from the QR0 word the cmp_ea match loaded.  A high-level chain has
+    // no launcher preamble of its own, so emit an explicit `pop er4` with the
+    // execution base before the pivot; this is the table/handler base that
+    // makes the -62 target bias land on the handler label.
+    void emit_keytable4(const StmtP& s) {
+        const std::vector<ExprP>& args = s->args;
+        if (args.size() < 4 || args.size() % 4 != 0) {
+            report_error("keytable4 needs (key, marker, param, label) groups", "E101");
+            return;
+        }
+        for (const char* gadget : {"cmp_ea", "pop er4", "setlr_pc",
+                                   "sp = er4,sp += 32h,pop xr4,pop qr8"}) {
+            uint32_t address = 0; std::string found;
+            if (!find_addr(gadget, address, found)) {
+                report_error("keytable4 is not supported by the " + std::string(db.model) +
+                             " gadget table (missing " + gadget + ")", "E102");
+                return;
+            }
+        }
+        KeyTable table;
+        table.wide = true;
+        for (size_t i = 0; i < args.size(); i += 4) {
+            KeyTableEntry e;
+            e.wide = true;
+            e.key = (uint16_t)eval(args[i], log);
+            e.marker = (uint16_t)eval(args[i + 1], log);
+            e.param = (uint16_t)eval(args[i + 2], log);
+            if (args[i + 3]->k != Expr::Var && args[i + 3]->k != Expr::Str) {
+                report_error("keytable4 target must be a label", "E101");
+                return;
+            }
+            e.label = args[i + 3]->s;
+            table.entries.push_back(e);
+        }
+        call("pop ea");
+        table.addr_pos = out.size();
+        out.push_back(0); out.push_back(0);
+        call("cmp_ea");
+        call("qr0 = [ea],lea D002H,[ea] = qr0");
+        // Establish ER4 = execution base (the table/handler base) before the
+        // pivot, matching the community `pop xr4` launcher preamble.
+        call("pop er4");
+        out.push_back((uint8_t)(home & 0xFF));
+        out.push_back((uint8_t)((home >> 8) & 0xFF));
+        call("setlr_pc");
+        call("sp = er4,sp += 32h,pop xr4,pop qr8");
+        log += "  ; keytable4: " + std::to_string(table.entries.size()) +
+               " entries (4-word ABI), ER4 base [" + hex4(home) + "]\n";
+        key_tables.push_back(std::move(table));
     }
 
     // keytable(0x0480, up, 0x0840, down, ..., 0x0000, loop)
@@ -1697,7 +1803,45 @@ struct Emitter {
                     key == "getkeycode" || key == "get_keycode" ||
                     key == "getscancode_nodelay" || key == "getscancode" ||
                     key == "getscankey") { emit_getkey(s); return; }
+                if (key == "restore_payload") {
+                    // The calculator OS overwrites the execution copy at D730
+                    // while it services getscancode/getkey between key events.
+                    // Refresh it from the backup on every loop iteration.
+                    call("pop xr0");
+                    out.push_back((uint8_t)(home & 0xFF));
+                    out.push_back((uint8_t)((home >> 8) & 0xFF));
+                    out.push_back((uint8_t)(data_home & 0xFF));
+                    out.push_back((uint8_t)((data_home >> 8) & 0xFF));
+                    emit_gadget(out, 0x09451);
+                    out.push_back(0xFE);
+                    out.push_back(0x01);
+                    log += "  ; restore_payload: refresh execution copy from backup\n";
+                    return;
+                }
+                if (key == "loop_restore") {
+                    // Loop-safe counterpart of restore(): setlr repairs LR,
+                    // refresh the execution copy, then jump back to the input
+                    // read label through the sp=er14 pivot.
+                    call("setlr");
+                    call("pop xr0");
+                    out.push_back((uint8_t)(home & 0xFF));
+                    out.push_back((uint8_t)((home >> 8) & 0xFF));
+                    out.push_back((uint8_t)(data_home & 0xFF));
+                    out.push_back((uint8_t)((data_home >> 8) & 0xFF));
+                    emit_gadget(out, 0x09451);
+                    out.push_back(0xFE);
+                    out.push_back(0x01);
+                    call("pop er14");
+                    const size_t target_pos = out.size();
+                    out.push_back(0);
+                    out.push_back(0);
+                    patches.push_back({target_pos, "read_input", -2});
+                    call("sp = er14,pop er14");
+                    log += "  ; loop_restore: repair LR, refresh payload, loop to read_input\n";
+                    return;
+                }
                 if (key == "keytable" || key == "table") { emit_keytable(s); return; }
+                if (key == "keytable4") { emit_keytable4(s); return; }
                 if (key == "delay" || key == "sleep") { emit_delay(s); return; }
                 if (key == "calc_func" || key == "calc") { emit_calc(s); return; }
                 if (key == "num_to_str") { emit_num_to_str(s); return; }
@@ -2064,10 +2208,15 @@ struct Emitter {
             for (const auto& e : t.entries) {
                 key_words[out.size()] = e.key;
                 emit_le(e.key, 2);
+                if (t.wide || e.wide) {
+                    // 4-word (key, marker, param, target) community ABI.
+                    emit_le(e.marker, 2);
+                    emit_le(e.param, 2);
+                }
                 size_t pos = out.size();
                 out.push_back(0);
                 out.push_back(0);
-                patches.push_back({pos, e.label});
+                patches.push_back({pos, e.label, t.wide ? (int32_t)-62 : (int32_t)-2});
             }
         }
         // append string pool
@@ -2095,23 +2244,22 @@ struct Emitter {
         }
         // patch gotos
         for (auto& p : patches) {
-            auto it = labels.find(p.second);
+            auto it = labels.find(p.label);
             if (it == labels.end()) {
-                report_error("undefined label '" + p.second + "' (used by goto or keytable)",
+                report_error("undefined label '" + p.label + "' (used by goto or keytable)",
                              "E108");
                 continue;
             }
             uint32_t target = home + (uint32_t)it->second;
-            // "sp = er6, pop er8" (and the other branch gadgets) load PC from
-            // the stored word after pre-incrementing the stack pointer, so a
-            // chain stores "label - 2".  The community tables spell this as
-            // `adr_of [-2] label`.
-            target -= 2;
-            out[p.first] = (uint8_t)(target & 0xFF);
-            out[p.first + 1] = (uint8_t)((target >> 8) & 0xFF);
-            rsc_item(RopRscItem::Kind::Word, p.first,
-                     "eval(adr(" + lower(p.second) + ") - 2)");
-            log += "  ; patch " + p.second + " -> [" + hex4(target) + "]\n";
+            // Legacy 2-word tables and goto use -2 (sp=er6,pop er8).
+            // The 4-word community keytable ABI (sp=er4,+32h,pop xr4,qr8)
+            // needs -62 because LEAVE pops 12 registers/words.
+            target = (uint32_t)((int64_t)target + p.bias);
+            out[p.pos] = (uint8_t)(target & 0xFF);
+            out[p.pos + 1] = (uint8_t)((target >> 8) & 0xFF);
+            rsc_item(RopRscItem::Kind::Word, p.pos,
+                     "eval(adr(" + lower(p.label) + ") - " + std::to_string(-p.bias) + ")");
+            log += "  ; patch " + p.label + " -> [" + hex4(target) + "]\n";
         }
         if (!key_call_sites.empty()) {
             Assembler as("nX-U16/100");
@@ -2269,11 +2417,12 @@ std::string strip_directives(std::string src, std::string& model, uint32_t& org,
             if (dlow == "for") {
                 std::string m;
                 if (!(ls >> m))
-                    directive_error(lineno, d, "expected a target (580 or 880)",
+                    directive_error(lineno, d, "expected a target (580, 880 or cy23d)",
                                     "preproc.directive-argument");
                 std::string canon;
                 if (!canonical_target_name(m, canon))
-                    directive_error(lineno, d, "unknown target '" + m + "' (use 580 or 880)",
+                    directive_error(lineno, d,
+                                    "unknown target '" + m + "' (use 580, 880 or cy23d)",
                                     "preproc.directive-argument");
                 std::string extra;
                 if (ls >> extra)
@@ -2553,13 +2702,15 @@ bool source_is_rop(const std::string& source) {
 RopResult build_rop(const std::string& source, const std::string& model,
                     const std::string& language, const std::string& target) {
     RopResult r;
-    r.model = (model == "880" || lower(model) == "880btg") ? "880" : "580";
+    r.model = (model == "880" || lower(model) == "880btg")
+                  ? "880"
+                  : (model == "cy23d" || lower(model) == "cy23d" ? "cy23d" : "580");
     try {
         // C-RAM-37: resolve the RAM map from --target when supplied.  Section
         // selection stays MODEL-based (580 -> cw) for shipped #for sources.
         const Target& tg = get_target(target.empty() ? model : target);
         std::string m = r.model;
-        uint32_t org = 0xE9E0;
+        uint32_t org = rop_default_org(r.model);
         bool has_org = false;
         LauncherOpts lopts;
         int pad = 256;  // null buffer appended to the payload
@@ -2574,7 +2725,7 @@ RopResult build_rop(const std::string& source, const std::string& model,
             if (pm.find("880") != std::string::npos) r.model = "880";
             else if (pm.find("580") != std::string::npos) r.model = "580";
         }
-        if (!has_org) org = (m == "880") ? 0xE330 : 0xE9E0;
+        if (!has_org) org = rop_default_org(m);
 
         // C-RAM-37: check the SELECTED defaults as well as explicit #org pins.
         // For non-cwapp targets the guards are inert, so payload bytes are
@@ -2604,8 +2755,8 @@ RopResult build_rop(const std::string& source, const std::string& model,
         prog.org = execution_org;
         prog.has_org = true;
         Db db;
-        db.model = r.model;
-        db.load(r.model == "880" ? ROP_DB_880 : ROP_DB_580);
+        db.model = rop_db_model(r.model);
+        db.load(db.model == "880" ? ROP_DB_880 : ROP_DB_580);
         Emitter em(db);
         em.data_home = common ? backup : org;
         em.pad_size = pad;
@@ -2626,7 +2777,7 @@ RopResult build_rop(const std::string& source, const std::string& model,
         if (lopts.has_base)
             r.launcher_base = lopts.base;
         else
-            r.launcher_base = (r.model == "880" ? 0x9268u : 0xD180u);
+            r.launcher_base = rop_default_launcher_base(r.model);
         r.launcher_simple = lopts.kind == LauncherKind::Simple;
         const uint32_t length = lopts.length;
         // RAC length codes: 01 -> 0x01FE (510) bytes, 02 -> 0x02FE (766),
@@ -3106,11 +3257,36 @@ struct RacGenerator {
             line("brk");
             return true;
         }
+        if (key == "restore_payload") {
+            // Refresh the execution copy from the backup at the current point
+            // in the chain.  `call 09451` pops the length word with POP ER0
+            // and then POP PC continues with the following chain word, so this
+            // builtin can be used inline at the head of an input loop.
+            line("xr0 = pr_org(main), pr_backup(main)");
+            line("call " + rac_memcpy_wrapper(model));
+            line("hex fe 0" + std::to_string(copy_code));
+            return true;
+        }
+        if (key == "loop_restore") {
+            restore_used = true;
+            // `restore()` intentionally stays byte-identical to the community
+            // reference (`di, rt`).  `di, rt` returns through LR, which is
+            // stale after a key handler in this emulator, so a looping program
+            // uses `loop_restore`: `setlr` (BL 0A058 = EI;RT, LR = POP PC
+            // trampoline) repairs LR before the copy and loop-back.
+            line("setlr");
+            line("xr0 = pr_org(main), pr_backup(main)");
+            line("call " + rac_memcpy_wrapper(model));
+            line("hex fe 0" + std::to_string(copy_code));
+            line("er14 = eval(adr(" + (read_label.empty() ? "start" : read_label) + ") - 0x2)");
+            line("sp = er14, pop er14");
+            return true;
+        }
         if (key == "restore") {
             restore_used = true;
             line("di, rt");
             line("xr0 = pr_org(main), pr_backup(main)");
-            line("call 09451");
+            line("call " + rac_memcpy_wrapper(model));
             line("hex fe 0" + std::to_string(copy_code));
             line("er14 = eval(adr(" + (read_label.empty() ? "start" : read_label) + ") - 0x2)");
             line("sp = er14, pop er14");
@@ -3207,6 +3383,45 @@ struct RacGenerator {
         return true;
     }
 
+    void emit_keytable4(const StmtP& s) {
+        if (s->args.size() < 4 || s->args.size() % 4 != 0) {
+            fail("keytable4 needs (key, marker, param, label) groups");
+            return;
+        }
+        const std::string table = (table_count == 0) ? "table"
+                                                      : "table_" + std::to_string(table_count + 1);
+        ++table_count;
+        if (key_label.empty()) key_label = "key";
+        line("ea = adr(" + table + ")");
+        line("pop er0");
+        line("lbl " + key_label);
+        line("hex 00 00");
+        key_slot_defined = true;
+        line("call 09C20");
+        line("call 1C2C0");
+        // Establish ER4 as the execution/table base before the pivot, like the
+        // community `pop xr4` launcher preamble.  The -62 target bias assumes
+        // this base: POP PC reads [ER4 + 0x32 + 4 + 8] = [ER4 + 62].
+        line("er4 = eval(adr(main) + dist.main)");
+        line("setlr_pc");
+        line("sp = er4, sp+=32h, pop xr4, pop qr8");
+        std::ostringstream t;
+        for (size_t i = 0; i < s->args.size(); i += 4) {
+            if (i) t << "\n";
+            uint32_t kv = 0, mv = 0, pv = 0;
+            if (!const_value(s->args[i], kv) || !const_value(s->args[i+1], mv) ||
+                !const_value(s->args[i+2], pv)) {
+                fail("keytable4 key/marker/param must be constant");
+                return;
+            }
+            t << "  hex " << h4((uint16_t)kv) << " " << h4((uint16_t)mv) << " "
+              << h4((uint16_t)pv) << "\n";
+            t << "  adr_of [-62] " << (s->args[i+3]->k == Expr::Var ? s->args[i+3]->s : expr_text(s->args[i+3]));
+        }
+        line("lbl " + table);
+        line(t.str());
+    }
+
     void emit_keytable(const StmtP& s) {
         if (s->args.size() < 2 || s->args.size() % 2 != 0) {
             fail("keytable needs (key, label) pairs");
@@ -3280,6 +3495,7 @@ struct RacGenerator {
             case Stmt::Call: {
                 const std::string key = lowercase_ascii(s->name);
                 if (key == "keytable" || key == "table") emit_keytable(s);
+                else if (key == "keytable4") emit_keytable4(s);
                 else emit_switch_call(s);
                 return;
             }
@@ -3439,7 +3655,7 @@ struct RacGenerator {
         out << "    setlr\n";
         out << "    setsfr\n";
         out << "    xr0 = pr_org(main), pr_backup(main)\n";
-        out << "    call 09451\n";
+        out << "    call " << rac_memcpy_wrapper(model) << "\n";
         out << "    hex fe 0" << code << "\n";
         out << "    er14 = eval(pr_org(main) - 2)\n";
         out << "    sp = er14, pop er14\n";
@@ -3540,7 +3756,7 @@ std::string rop_to_rsc(const RopResult& rop, std::string& error) {
         return std::string();
     }
     const uint32_t exec = rop.exec ? rop.exec : rop.base;
-    const std::string model_dir = rop.model == "880" ? "880btg" : "580vnx";
+    const std::string model_dir = rac_model_dir(rop.model);
 
     // Annotated items by offset.
     std::map<size_t, std::vector<std::string>> labels;
@@ -3646,7 +3862,7 @@ std::string rop_to_rsc(const RopResult& rop, std::string& error) {
     s << "    setlr\n";
     s << "    setsfr\n";
     s << "    xr0 = pr_org(main), pr_backup(main)\n";
-    s << "    call 09451\n";
+    s << "    call " << rac_memcpy_wrapper(rop.model) << "\n";
     s << "    hex fe 0" << code << "\n";
     s << "    er14 = eval(pr_org(main) - 2)\n";
     s << "    sp = er14, pop er14\n";
@@ -3924,7 +4140,7 @@ std::string generate_rsc_impl(const std::string& selected, const std::string& m,
         error = e.what();
         return std::string();
     }
-    if (!has_org) org = (m == "880") ? 0xE330u : 0xE9E0u;
+    if (!has_org) org = rop_default_org(m);
     // C-RAM-37: the RSC path enforces the same cwapp placement map as build_rop.
     {
         std::string why;
@@ -3953,18 +4169,20 @@ std::string generate_rsc_impl(const std::string& selected, const std::string& m,
             return std::string();
         }
     }
-    const uint32_t exec = (common && m == "580") ? main : (common ? backup : org);
+    // CY-23D shares the 580 common-launcher pattern (copy E9D4 -> D730 via
+    // the BL-memcpy wrapper, then pivot), so both use `main` for execution.
+    const uint32_t exec = (common && !rop_is_880(m)) ? main : (common ? backup : org);
     prog.org = exec;
     prog.has_org = true;
 
     Db db;
-    db.model = m;
-    db.load(m == "880" ? ROP_DB_880 : ROP_DB_580);
+    db.model = rop_db_model(m);
+    db.load(db.model == "880" ? ROP_DB_880 : ROP_DB_580);
     RacGenerator gen(prog, db);
     gen.model = m;
     gen.main_org = exec;
     gen.backup = backup;
-    gen.launcher_base = lopts.has_base ? lopts.base : (m == "880" ? 0x9268u : 0xD180u);
+    gen.launcher_base = lopts.has_base ? lopts.base : rop_default_launcher_base(m);
     gen.simple_launcher = lopts.kind == LauncherKind::Simple;
     gen.pad = pad;
     const std::string rsc = gen.run(copy_code);
@@ -3984,7 +4202,10 @@ static std::string make_rsc(const std::string& source, const std::string& model,
                             const std::string& language, unsigned copy_code,
                             std::string& error, const Target& tg) {
     error.clear();
-    const std::string m = (model == "880" || lower(model) == "880btg") ? "880" : "580";
+    const std::string m = (model == "880" || lower(model) == "880btg")
+                              ? "880"
+                              : ((model == "cy23d" || lower(model) == "cy23d") ? "cy23d"
+                                                                               : "580");
     // Direct RSC/RAC IDE mode supplies a complete RAC source file. Preserve
     // its sections and addresses verbatim instead of sending @section syntax
     // through the CWiz parser.
@@ -4012,9 +4233,9 @@ static std::string make_rsc(const std::string& source, const std::string& model,
             error = e.what();
             return std::string();
         }
-        const uint32_t expected = lopts.has_base ? lopts.base
-                                                 : (m == "880" ? 0x9268u : 0xD180u);
-        const uint32_t expected_org = has_org ? org : (m == "880" ? 0xE330u : 0xE9E0u);
+        const uint32_t expected =
+            lopts.has_base ? lopts.base : rop_default_launcher_base(m);
+        const uint32_t expected_org = has_org ? org : rop_default_org(m);
         // C-RAM-37: a verbatim #raw-rsc block carries its own addresses; they
         // still have to obey the cwapp RAM map (inert for other targets).
         {
@@ -4063,7 +4284,10 @@ RacRopResult build_rop_rac(const std::string& source, const std::string& model,
                            const std::string& language, const std::string& rsc_path,
                            const std::string& rac_path, const std::string& target) {
     RacRopResult rr;
-    const std::string m = (model == "880" || lower(model) == "880btg") ? "880" : "580";
+    const std::string m = (model == "880" || lower(model) == "880btg")
+                              ? "880"
+                              : ((model == "cy23d" || lower(model) == "cy23d") ? "cy23d"
+                                                                               : "580");
     const Target& tg = get_target(target.empty() ? model : target);
     const std::string chosen = rac_path.empty() ? default_rac_path() : rac_path;
     rr.rac_path = chosen;
@@ -4077,7 +4301,7 @@ RacRopResult build_rop_rac(const std::string& source, const std::string& model,
     std::error_code ec;
     const fs::path rac_file = fs::absolute(chosen, ec);
     const fs::path rac_dir = rac_file.parent_path();
-    const std::string model_dir = m == "880" ? "880btg" : "580vnx";
+    const std::string model_dir = rac_model_dir(m);
     const char* python = std::getenv("RAC_PYTHON");
     const std::string py = (python && *python) ? python : "python3";
 

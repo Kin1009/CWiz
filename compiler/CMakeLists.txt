@@ -50,6 +50,7 @@ add_library(wizcore STATIC
   src/cwmode.cpp
   src/cwlink.cpp
   src/cwicon.cpp
+  src/cwx_find.cpp
 )
 target_include_directories(wizcore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 
@@ -85,12 +86,19 @@ add_executable(wiztests
   ${WIZ_TESTS_DIR}/test_rop.cpp
   ${WIZ_TESTS_DIR}/test_cwmode.cpp
   ${WIZ_TESTS_DIR}/test_cwlink.cpp
+  ${WIZ_TESTS_DIR}/test_patch.cpp
   ${WIZ_TESTS_DIR}/test_unsigned.cpp
   ${WIZ_TESTS_DIR}/test_prelude_ports.cpp
 )
 target_include_directories(wiztests PRIVATE "${WIZ_TESTS_DIR}")
 target_link_libraries(wiztests PRIVATE wizcore)
 add_dependencies(wiztests wizc patch_menu)
+
+# Standalone suite for the #avoidmem RAM exclusion directive.
+add_executable(avoidmem_tests ${WIZ_TESTS_DIR}/test_avoidmem.cpp)
+target_include_directories(avoidmem_tests PRIVATE "${WIZ_TESTS_DIR}")
+target_link_libraries(avoidmem_tests PRIVATE wizcore)
+add_test(NAME avoidmem COMMAND avoidmem_tests)
 
 # Standalone CTest entry for the cwmode ROM patcher fixture.
 add_executable(cwmode_tests ${WIZ_TESTS_DIR}/test_cwmode.cpp ${WIZ_TESTS_DIR}/test_cwmode_main.cpp)

@@ -12,6 +12,7 @@
 
 #include "build.hpp"
 #include "common.hpp"
+#include "cpre.hpp"
 #include "directives.hpp"
 #include "rop.hpp"
 #include "targets.hpp"
@@ -588,6 +589,7 @@ LintSeverity severity_of(const std::string& rule) {
         {"preproc/slot-order", LintSeverity::Error},
         {"preproc/slot-range", LintSeverity::Error},
         {"preproc/unknown-directive", LintSeverity::Error},
+        {"preproc/patch-target", LintSeverity::Error},
         {"preproc/unbalanced-conditional", LintSeverity::Error},
         {"style/todo", LintSeverity::Note},
         {"readability/empty-block", LintSeverity::Note},
@@ -646,12 +648,13 @@ const std::vector<LintRuleInfo>& lint_rules() {
     static const std::vector<LintRuleInfo> rules = {
         {"compile", "the compiler's own syntax and semantic diagnostics"},
         {"preproc/cwapp-order", "#cwapp must be preceded by #for 580"},
-        {"preproc/slot-order", "#slot is only valid after #cwapp"},
+        {"preproc/slot-order", "#slot is only valid after #cwapp or #patch"},
         {"preproc/slot-range", "#slot must be a number from 1 to 12"},
         {"preproc/duplicate-slot", "a #cwapp section has more than one #slot"},
         {"preproc/duplicate-target", "a #for target is listed more than once"},
         {"preproc/unknown-target", "#for names a target the toolchain does not know"},
         {"preproc/unknown-directive", "a directive is misspelled or unsupported"},
+        {"preproc/patch-target", "#patch names an unknown target or flag"},
         {"preproc/unbalanced-conditional", "#if/#endif (or #else/#elif) do not nest"},
         {"preproc/noncanonical-directive", "a directive uses a compatibility alias or non-canonical spelling"},
         {"preproc/noncanonical-type", "rom/rom8/__normalized__ uses a non-canonical placement"},
@@ -695,7 +698,9 @@ std::vector<LintDiagnostic> lint_source(const std::string& source,
     // ---------------------------------------------------------------- compiler
     try {
         if (source_is_rop(source)) {
-            const std::string rop_model = target == "880" || target == "cwii" ? "880" : "580";
+            const std::string rop_model = target == "880" || target == "cwii"
+                                              ? "880"
+                                              : (target == "cy23d" ? "cy23d" : "580");
             std::string rsc_error;
             const std::string rsc =
                 rop_source_to_rsc(source, rop_model, cwiz ? "cwiz" : "wiz", rsc_error);
@@ -705,10 +710,25 @@ std::vector<LintDiagnostic> lint_source(const std::string& source,
             }
         } else if (target == "cwapp" || target == "580" || target == "880" || target == "cw" ||
                    target == "cwii" || target == "fwnx") {
-            if (cwiz)
-                build_cwiz(source, target, file_name);
-            else
+            if (cwiz) {
+                // A `#patch` source must be compiled with its relocation target
+                // (e.g. cwreloc1), just like the wizc CLI does.  The IDE hands
+                // the linter its currently selected target (often plain "cw"),
+                // so pre-select the patch target through the metadata-only
+                // preprocessor pass.  That pass never calls lint_source(), so
+                // there is no recursion; if it rejects a directive, the real
+                // build below reports the same error with source positions.
+                std::string build_target = target;
+                try {
+                    const std::string pt = cwiz_patch_target(source, file_name);
+                    if (!pt.empty()) build_target = pt;
+                } catch (const std::exception&) {
+                    // Fall through: build_cwiz() reports the diagnostic.
+                }
+                build_cwiz(source, build_target, file_name);
+            } else {
                 build_source(source, target);
+            }
         }
     } catch (const CompileError& e) {
         LintDiagnostic d;
@@ -734,6 +754,7 @@ std::vector<LintDiagnostic> lint_source(const std::string& source,
     std::string last_for;
     std::set<std::string> seen_for;
     bool in_cwapp = false;
+    bool patch_seen = false;  // a #patch target makes #slot legal, like #cwapp
     bool slot_seen = false;
     std::vector<int> conditional_stack;
     for (size_t i = 0; i < lines.size(); ++i) {
@@ -800,6 +821,46 @@ std::vector<LintDiagnostic> lint_source(const std::string& source,
                     (int)t.size() + 1, "preproc/unknown-directive",
                     "#include uses an angle-bracket path",
                     "use #include \"file\"; this toolchain has no system include path");
+            } else if (name == "patch") {
+                // Validate every token with the shared grammar.  Several
+                // space-separated tokens on one line work, as do separate
+                // #patch lines.  A trailing // or /* comment is not a token.
+                const size_t line_comment = rest.find("//");
+                const size_t block_comment = rest.find("/*");
+                const size_t cut = std::min(line_comment, block_comment);
+                const std::string args = cut == std::string::npos ? rest : rest.substr(0, cut);
+                if (trim(args).empty())
+                    add(out, severity_of("preproc/patch-target"), (int)i + 1, (int)s + 1,
+                        (int)t.size() + 1, "preproc/patch-target",
+                        "#patch needs at least one token",
+                        "write '#patch cwreloc1' or '#patch addf4table'");
+                std::string patch_target;
+                size_t q = 0;
+                while (q < args.size()) {
+                    while (q < args.size() && is_space(args[q])) ++q;
+                    if (q >= args.size()) break;
+                    size_t e = q;
+                    while (e < args.size() && !is_space(args[e])) ++e;
+                    const std::string tok = args.substr(q, e - q);
+                    q = e;
+                    std::string canon;
+                    if (canonical_patch_target(tok, canon)) {
+                        if (!patch_target.empty() && patch_target != canon)
+                            add(out, severity_of("preproc/patch-target"), (int)i + 1, (int)s + 1,
+                                (int)t.size() + 1, "preproc/patch-target",
+                                "#patch names two different targets ('" + patch_target + "' and '" +
+                                    canon + "')",
+                                "keep a single relocation target per source");
+                        patch_target = canon;
+                    } else if (!is_patch_flag(tok)) {
+                        add(out, severity_of("preproc/patch-target"), (int)i + 1, (int)s + 1,
+                            (int)t.size() + 1, "preproc/patch-target",
+                            "#patch: unknown token '" + tok + "'",
+                            "use cwreloc1 (ROM relocation) or addf4table "
+                            "(Vietnamese F4xx glyph tables)");
+                    }
+                }
+                if (!patch_target.empty()) patch_seen = true;
             }
             if (name == "if" || name == "ifdef" || name == "ifndef") conditional_stack.push_back((int)i + 1);
             else if (name == "elif" || name == "else") {
@@ -842,6 +903,7 @@ std::vector<LintDiagnostic> lint_source(const std::string& source,
                 seen_for.insert(first);
                 last_for = first;
                 in_cwapp = false;
+                patch_seen = false;  // a new #for section starts a fresh scope
                 slot_seen = false;
                 if (first != "580" && first != "880" && first != "cwapp" && first != "all")
                     add(out, severity_of("preproc/unknown-target"), (int)i + 1, 1,
@@ -853,6 +915,7 @@ std::vector<LintDiagnostic> lint_source(const std::string& source,
         if (t == "----") {
             last_for.clear();
             in_cwapp = false;
+            patch_seen = false;
             slot_seen = false;
         }
         const bool cwapp = cwiz && t.rfind("#cwapp", 0) == 0;
@@ -872,11 +935,11 @@ std::vector<LintDiagnostic> lint_source(const std::string& source,
         const bool slot_line = cwiz && (t == "#slot" || t.rfind("#slot ", 0) == 0 ||
                                         t.rfind("#slot\t", 0) == 0);
         if (slot_line) {
-            if (!in_cwapp) {
+            if (!in_cwapp && !patch_seen) {
                 add(out, severity_of("preproc/slot-order"), (int)i + 1, 1, (int)raw.size() + 1,
                     "preproc/slot-order",
-                    "#slot is only available after #cwapp (inside a #for 580 section)",
-                    "move '#slot n' after a '#cwapp' line");
+                    "#slot is only available after #cwapp or #patch (inside a #for 580 section)",
+                    "move '#slot n' after a '#cwapp' or '#patch <target>' line");
             } else if (slot_seen) {
                 add(out, severity_of("preproc/duplicate-slot"), (int)i + 1, 1, (int)raw.size() + 1,
                     "preproc/duplicate-slot",
@@ -887,10 +950,10 @@ std::vector<LintDiagnostic> lint_source(const std::string& source,
                 std::string rest = trim(t.size() > 5 ? t.substr(5) : "");
                 char* end = nullptr;
                 long n = rest.empty() ? 0 : std::strtol(rest.c_str(), &end, 10);
-                if (rest.empty() || !end || *end != '\0' || n < 1 || n > 12)
+                if (rest.empty() || !end || *end != '\0' || n < 1 || n > 24)
                     add(out, severity_of("preproc/slot-range"), (int)i + 1, 1,
                         (int)raw.size() + 1, "preproc/slot-range",
-                        "#slot needs a slot number from 1 to 12",
+                        "#slot needs a slot number from 1 to 12 (14 on CY-23D, up to 24 in a .cwapplink)",
                         "for example '#slot 2'");
             }
         }

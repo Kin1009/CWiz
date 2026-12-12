@@ -1,0 +1,308 @@
+// math_fmt.cwiz — the single formatting / rendering module for the Math test app.
+//
+// Public API (all names are prefixed fmt_ so nothing here collides with the
+// renderer helpers still living in math_tokens.cwiz, or with the local draw
+// routines in main.cwiz; the integration agent can swap those calls in):
+//
+//   void fmt_fixed(char *b, int v)           hundredths -> "3.00" / "-1.25" / "ERR"
+//   int  fmt_expr(char *b, int cap)          token stream -> readable string, returns length
+//   int  fmt_expr_draw(int x, int y)         token stream -> LCD glyphs, returns ending x
+//   int  fmt_value_draw(int x, int y, int v) two-decimal value -> LCD, returns ending x
+//   int  fmt_result_draw(int x, int y, int v) same, but shows "ERR" on math error
+//   char *fmt_var_name(int id)               variable id -> literal name ("A" ... "PreAns")
+//   char fmt_var_letter(int id)              variable id -> one glyph
+//   int  fmt_len(char *s)                    literal length
+//   void fmt_vars_draw(void)                 variable mini view on the LCD
+//
+// Design rules: no obfuscation.  Operators, function names, variable names and
+// messages are ordinary C string literals, not decoded character streams.  The
+// STO arrow is the single visible ASCII glyph '>' (font glyph 62), never a
+// two-character "->" or a synthetic arrow.  Values are signed hundredths
+// (300 means 3.00); the largest magnitude printed is 327.67.
+//
+// Dependencies: include this file after math_vars.cwiz (RAM addresses, VAR_*
+// ids, var_read) and math_math.cwiz (math_error), and after math_tokens.cwiz
+// (T_* token constants).  It does not use the out_* helpers from that file.
+// On this compiler passing a global char array to print()/text() is unreliable,
+// so fmt_expr_draw() and fmt_vars_draw() draw with glyph()/num()/print-literal
+// instead; fmt_expr() is kept for callers that do have a working text sink.
+
+// ---- string / number sinks -------------------------------------------------
+
+void fmt_put(char *b, int *n, int cap, int c) {
+    if (*n < cap - 1) {
+        b[*n] = (char)c;
+        *n = *n + 1;
+    }
+}
+
+void fmt_str(char *b, int *n, int cap, char *s) {
+    int i = 0;
+    while (s[i]) {
+        fmt_put(b, n, cap, s[i]);
+        i = i + 1;
+    }
+}
+
+int fmt_len(char *s) {
+    int n = 0;
+    while (s[n]) { n = n + 1; }
+    return n;
+}
+
+void fmt_num(char *b, int *n, int cap, int v) {
+    char tmp[8];
+    int p = 0;
+    if (v < 0) { fmt_put(b, n, cap, '-'); v = 0 - v; }
+    if (v == 0) { tmp[p] = '0'; p = p + 1; }
+    while (v > 0) {
+        tmp[p] = (char)(48 + v % 10);
+        p = p + 1;
+        v = v / 10;
+    }
+    while (p > 0) {
+        p = p - 1;
+        fmt_put(b, n, cap, tmp[p]);
+    }
+}
+
+// Two-decimal value into a buffer, with a leading zero on the fraction:
+// 300 -> "3.00", -125 -> "-1.25", 5 -> "0.05".
+void fmt_fixed(char *b, int v) {
+    int p = 0;
+    int neg = 0;
+    int whole;
+    int frac;
+    if (math_error) {
+        b[0] = 'E'; b[1] = 'R'; b[2] = 'R'; b[3] = 0;
+        return;
+    }
+    if (v == -32768) { v = 32767; }
+    if (v < 0) { neg = 1; v = 0 - v; }
+    whole = v / 100;
+    frac = v - whole * 100;
+    if (neg) { b[p] = '-'; p = p + 1; }
+    if (whole >= 100) { b[p] = (char)(48 + whole / 100); p = p + 1; }
+    if (whole >= 10) { b[p] = (char)(48 + (whole / 10) % 10); p = p + 1; }
+    b[p] = (char)(48 + whole % 10); p = p + 1;
+    b[p] = '.'; p = p + 1;
+    b[p] = (char)(48 + frac / 10); p = p + 1;
+    b[p] = (char)(48 + frac % 10); p = p + 1;
+    b[p] = 0;
+}
+
+// ---- variable names --------------------------------------------------------
+
+char *fmt_var_name(int id) {
+    if (id == VAR_M) { return "M"; }
+    if (id == VAR_ANS) { return "Ans"; }
+    if (id == VAR_A) { return "A"; }
+    if (id == VAR_B) { return "B"; }
+    if (id == VAR_C) { return "C"; }
+    if (id == VAR_D) { return "D"; }
+    if (id == VAR_E) { return "E"; }
+    if (id == VAR_F) { return "F"; }
+    if (id == VAR_X) { return "x"; }
+    if (id == VAR_Y) { return "y"; }
+    if (id == VAR_PREANS) { return "PreAns"; }
+    if (id == VAR_Z) { return "Z"; }
+    return "?";
+}
+
+char fmt_var_letter(int id) {
+    char *s = fmt_var_name(id);
+    return s[0];
+}
+
+// ---- expression rendering from tokens -------------------------------------
+
+// Literal rendering of one variable token; unknown tokens fall back to "?".
+void fmt_out_var(char *b, int *n, int cap, int t) {
+    if (t == T_ANS) { fmt_str(b, n, cap, "Ans"); return; }
+    if (t == T_VPRE) { fmt_str(b, n, cap, "PreAns"); return; }
+    if (t == T_VA) { fmt_str(b, n, cap, "A"); return; }
+    if (t == T_VB) { fmt_str(b, n, cap, "B"); return; }
+    if (t == T_VC) { fmt_str(b, n, cap, "C"); return; }
+    if (t == T_VD) { fmt_str(b, n, cap, "D"); return; }
+    if (t == T_VE) { fmt_str(b, n, cap, "E"); return; }
+    if (t == T_VF) { fmt_str(b, n, cap, "F"); return; }
+    if (t == T_VM) { fmt_str(b, n, cap, "M"); return; }
+    if (t == T_VX) { fmt_str(b, n, cap, "x"); return; }
+    if (t == T_VY) { fmt_str(b, n, cap, "y"); return; }
+    if (t == T_VZ) { fmt_str(b, n, cap, "z"); return; }
+    fmt_str(b, n, cap, "?");
+}
+
+// Build a readable expression from the token stream at ADDR_IN.  Returns the
+// number of characters written (NUL not counted).
+int fmt_expr(char *b, int cap) {
+    int p = ADDR_IN + 1;
+    int end = ADDR_IN + 1 + rb(ADDR_IN);
+    int n = 0;
+    if (cap <= 0) { return 0; }
+    while (p < end) {
+        int t = rb(p);
+        if (t <= 99) {
+            fmt_num(b, &n, cap, t);
+            p = p + 1;
+        } else if (t == T_DEC) {
+            int whole = rb(p + 1);
+            int frac = rb(p + 2);
+            fmt_num(b, &n, cap, whole);
+            fmt_put(b, &n, cap, '.');
+            if (frac < 10) { fmt_put(b, &n, cap, '0'); }
+            fmt_num(b, &n, cap, frac);
+            p = p + 3;
+        } else if (t == T_ADD) { fmt_str(b, &n, cap, " + "); p = p + 1; }
+        else if (t == T_SUB) { fmt_str(b, &n, cap, " - "); p = p + 1; }
+        else if (t == T_MUL) { fmt_str(b, &n, cap, " * "); p = p + 1; }
+        else if (t == T_DIV) { fmt_str(b, &n, cap, " / "); p = p + 1; }
+        else if (t == T_POW) { fmt_str(b, &n, cap, "^"); p = p + 1; }
+        else if (t == T_SQRT) { fmt_str(b, &n, cap, "sqrt "); p = p + 1; }
+        else if (t == T_SQUARED) { fmt_str(b, &n, cap, "x2 "); p = p + 1; }
+        else if (t == T_CBRT) { fmt_str(b, &n, cap, "cbrt "); p = p + 1; }
+        else if (t == T_CUBED) { fmt_str(b, &n, cap, "x3 "); p = p + 1; }
+        else if (t == T_LOG) { fmt_str(b, &n, cap, "log "); p = p + 1; }
+        else if (t == T_LN) { fmt_str(b, &n, cap, "ln "); p = p + 1; }
+        else if (t == T_INV) { fmt_str(b, &n, cap, "inv "); p = p + 1; }
+        else if (t == T_SIN) { fmt_str(b, &n, cap, "sin "); p = p + 1; }
+        else if (t == T_COS) { fmt_str(b, &n, cap, "cos "); p = p + 1; }
+        else if (t == T_TAN) { fmt_str(b, &n, cap, "tan "); p = p + 1; }
+        else if (t == T_ASIN) { fmt_str(b, &n, cap, "asin "); p = p + 1; }
+        else if (t == T_ACOS) { fmt_str(b, &n, cap, "acos "); p = p + 1; }
+        else if (t == T_ATAN) { fmt_str(b, &n, cap, "atan "); p = p + 1; }
+        else if (t == T_POW10) { fmt_str(b, &n, cap, "10^ "); p = p + 1; }
+        else if (t == T_EXP) { fmt_str(b, &n, cap, "e^ "); p = p + 1; }
+        else if (t == T_NEG) { fmt_str(b, &n, cap, "-"); p = p + 1; }
+        else if (t == T_LPAREN) { fmt_put(b, &n, cap, '('); p = p + 1; }
+        else if (t == T_RPAREN) { fmt_put(b, &n, cap, ')'); p = p + 1; }
+        else if (t == T_STO) { fmt_put(b, &n, cap, '>'); p = p + 1; }
+        else if (t == T_EQ) { fmt_put(b, &n, cap, '='); p = p + 1; }
+        else { fmt_out_var(b, &n, cap, t); p = p + 1; }
+    }
+    if (n >= cap) { n = cap - 1; }
+    b[n] = 0;
+    return n;
+}
+
+// Token -> variable id mirror of main.cwiz's var_from_token(); kept local so
+// this module does not depend on a function defined in main.cwiz.
+int fmt_var_from_token(int t) {
+    if (t == T_VA) { return VAR_A; }
+    if (t == T_VB) { return VAR_B; }
+    if (t == T_VC) { return VAR_C; }
+    if (t == T_VD) { return VAR_D; }
+    if (t == T_VE) { return VAR_E; }
+    if (t == T_VF) { return VAR_F; }
+    if (t == T_VM) { return VAR_M; }
+    if (t == T_VX) { return VAR_X; }
+    if (t == T_VY) { return VAR_Y; }
+    if (t == T_VZ) { return VAR_Z; }
+    if (t == T_VPRE) { return VAR_PREANS; }
+    return VAR_ANS;
+}
+
+// ---- direct-to-LCD rendering ----------------------------------------------
+
+// Draw one function name literal and advance by its printed width.
+int fmt_word(int x, int y, char *s) {
+    print(x, y, s);
+    return x + fmt_len(s) * 6;
+}
+
+// Draw a value as two-decimal text at (x,y); returns the ending x.  Pure
+// formatting: no error state, so it is safe for the variable view.
+int fmt_value_draw(int x, int y, int v) {
+    int neg = 0;
+    int whole;
+    int frac;
+    if (v == -32768) { v = 32767; }
+    if (v < 0) { neg = 1; v = 0 - v; }
+    whole = v / 100;
+    frac = v - whole * 100;
+    if (neg) { glyph(x, y, '-'); x = x + 6; }
+    x = num(x, y, whole);
+    glyph(x, y, '.'); x = x + 6;
+    if (frac < 10) { glyph(x, y, '0'); x = x + 6; }
+    return num(x, y, frac);
+}
+
+// Result line: same layout, but a math error replaces the number with "ERR".
+int fmt_result_draw(int x, int y, int v) {
+    if (math_error) { return fmt_word(x, y, "ERR"); }
+    return fmt_value_draw(x, y, v);
+}
+
+// Draw the current token stream directly into the shadow buffer.  Identical
+// spelling to fmt_expr(), including the single-character STO arrow.  Returns
+// the ending x so the caller can track the cursor/character count.
+int fmt_expr_draw(int x, int y) {
+    int p = ADDR_IN + 1;
+    int end = ADDR_IN + 1 + rb(ADDR_IN);
+    while (p < end) {
+        int t = rb(p);
+        if (t <= 99) {
+            x = num(x, y, t);
+            p = p + 1;
+        } else if (t == T_DEC) {
+            x = num(x, y, rb(p + 1));
+            glyph(x, y, '.'); x = x + 6;
+            if (rb(p + 2) < 10) { glyph(x, y, '0'); x = x + 6; }
+            x = num(x, y, rb(p + 2));
+            p = p + 3;
+        } else if (t == T_ADD) { glyph(x, y, '+'); x = x + 6; p = p + 1; }
+        else if (t == T_SUB) { glyph(x, y, '-'); x = x + 6; p = p + 1; }
+        else if (t == T_MUL) { glyph(x, y, '*'); x = x + 6; p = p + 1; }
+        else if (t == T_DIV) { glyph(x, y, '/'); x = x + 6; p = p + 1; }
+        else if (t == T_POW) { glyph(x, y, '^'); x = x + 6; p = p + 1; }
+        else if (t == T_NEG) { glyph(x, y, '-'); x = x + 6; p = p + 1; }
+        else if (t == T_LPAREN) { glyph(x, y, '('); x = x + 6; p = p + 1; }
+        else if (t == T_RPAREN) { glyph(x, y, ')'); x = x + 6; p = p + 1; }
+        else if (t == T_STO) { glyph(x, y, '>'); x = x + 6; p = p + 1; }
+        else if (t == T_EQ) { glyph(x, y, '='); x = x + 6; p = p + 1; }
+        else if (t == T_SQRT) { x = fmt_word(x, y, "sqrt "); p = p + 1; }
+        else if (t == T_SQUARED) { x = fmt_word(x, y, "x2 "); p = p + 1; }
+        else if (t == T_CUBED) { x = fmt_word(x, y, "x3 "); p = p + 1; }
+        else if (t == T_CBRT) { x = fmt_word(x, y, "cbrt "); p = p + 1; }
+        else if (t == T_LOG) { x = fmt_word(x, y, "log "); p = p + 1; }
+        else if (t == T_LN) { x = fmt_word(x, y, "ln "); p = p + 1; }
+        else if (t == T_INV) { x = fmt_word(x, y, "inv "); p = p + 1; }
+        else if (t == T_SIN) { x = fmt_word(x, y, "sin "); p = p + 1; }
+        else if (t == T_COS) { x = fmt_word(x, y, "cos "); p = p + 1; }
+        else if (t == T_TAN) { x = fmt_word(x, y, "tan "); p = p + 1; }
+        else if (t == T_ASIN) { x = fmt_word(x, y, "asin "); p = p + 1; }
+        else if (t == T_ACOS) { x = fmt_word(x, y, "acos "); p = p + 1; }
+        else if (t == T_ATAN) { x = fmt_word(x, y, "atan "); p = p + 1; }
+        else if (t == T_POW10) { x = fmt_word(x, y, "10^ "); p = p + 1; }
+        else if (t == T_EXP) { x = fmt_word(x, y, "e^ "); p = p + 1; }
+        else if (t == T_ANS) { x = fmt_word(x, y, "Ans"); p = p + 1; }
+        else if (t == T_VPRE) { x = fmt_word(x, y, "PreAns"); p = p + 1; }
+        else {
+            glyph(x, y, fmt_var_letter(fmt_var_from_token(t)));
+            x = x + 6;
+            p = p + 1;
+        }
+    }
+    return x;
+}
+
+// ---- variable mini view ----------------------------------------------------
+
+// SHIFT+STO screen: two columns, six rows, literal labels and two-decimal
+// values.  Rows start at y=10 and end at y=50 so the footer at y=56 is clear.
+void fmt_vars_draw(void) {
+    int i;
+    clear();
+    print(2, 2, "VARIABLES  (SHIFT+STO)");
+    for (i = 0; i < VARS_COUNT; i++) {
+        int x = 2;
+        int y = 10 + (i % 6) * 8;
+        if (i >= 6) { x = 100; }
+        print(x, y, fmt_var_name(i));
+        x = x + fmt_len(fmt_var_name(i)) * 6;
+        glyph(x, y, '=');
+        fmt_value_draw(x + 6, y, var_read(i));
+    }
+    print(2, 56, "any key: back");
+    render();
+}
