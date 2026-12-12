@@ -14,11 +14,14 @@ int k;
 char buf[6];
 int i;
 int n;
+/* CWII reserves VRAM row 0 for the firmware status icons; app text must
+ * start one 8px row lower or the top line is cropped. */
+int ROW0 = 8;
 
 int print_ram(int x, int y, char *s) {
     // Plain (non-firmware-patch) CWII build: string literals are in the same
     // segment as the code, so print() is the correct bank-safe renderer.
-    print(x, y, s);
+    print(x, y + ROW0, s);
     return x;
 }
 

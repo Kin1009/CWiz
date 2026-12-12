@@ -30,6 +30,14 @@ int nibble = -1;
 int k;
 int lastk = -1;
 int v;
+/* Key hold-repeat for navigation keys (left/right/up/down).
+ * One delay_ms(10) per loop: repeat begins after ~200 ms (holdDelay=20)
+ * and continues about every 50 ms (holdRate=5).
+ * Injection mode always repeats; normal mode repeats only when holdNormal. */
+int holdCount = 0;
+int holdDelay = 20;
+int holdRate = 5;
+int holdNormal = 1;
 char jumpbuf[5];
 int jumpto;
 int jcount;
@@ -50,8 +58,9 @@ int injValue = 0;
 int injCount = 0;
 char injAddrHex[5];
 char injValHex[3];
+int ROW0 = 8;
 int print_ram(int x, int y, char *s) {
-    print(x, y, s);
+    print(x, y + ROW0, s);
     return x;
 }
 char *int_to_hex(int value, char *out, int digits) {
@@ -376,7 +385,7 @@ void drawSelection() {
     int col = (selection % 8) * 3;
     char *ln = lineFor(row);
     int x = 30 + (selection % 8) * 18;
-    int y = row * 8;
+    int y = row * 8 + ROW0;
     int j = 0;
     // invGlyph writes every pixel of both 6x8 cells; _hspan paints the same
     // white block as the old clear_rect(x,y,12,8,1) but ~100x cheaper.
@@ -391,7 +400,7 @@ void clearSpanRow(int x, int w, int y) {
 void drawStatus() {
     // Every printed glyph cell is fully rewritten by the font renderer; only
     // the optional nibble digit can disappear, so clear just that cell.
-    if (nibble < 0) { clearSpanRow(66, 6, 32); }
+    if (nibble < 0) { clearSpanRow(66, 6, 32 + ROW0); }
     print_ram(0, 32, "pos:");
     addrToHex(addr + selection, status);
     print_ram(30, 32, status);
@@ -402,7 +411,7 @@ void drawStatus() {
 }
 void drawRow(int row) {
     int y = row * 8;
-    clearSpanRow(0, 192, y);
+    clearSpanRow(0, 192, y + ROW0);
     print_ram(0, y, addrFor(row));
     print_ram(30, y, lineFor(row));
 }
@@ -425,12 +434,14 @@ void optnMenu() {
         print_ram(0, 16, "3. ROP: n/a CWII");
         if (injectMode) { print_ram(0, 24, "4. Normal mode"); }
         else { print_ram(0, 24, "4. Injection mode"); }
-        print_ram(0, 32, "AC: back");
+        if (holdNormal) { print_ram(0, 32, "5. Hold: ON"); }
+        else { print_ram(0, 32, "5. Hold: OFF"); }
+        print_ram(0, 40, "AC: back");
         render();
         while (key() != -1) {}
         lastk = -1;
         k = -1;
-        while (!isAC(k) && k != K_1 && k != K_2 && k != K_4) {
+        while (!isAC(k) && k != K_1 && k != K_2 && k != K_4 && k != K_5) {
             k = key();
             if (k == lastk) { k = -1; }
             else { lastk = k; }
@@ -443,6 +454,11 @@ void optnMenu() {
             if (injectMode) { injectMode = 0; }
             else { injEnter(); }
             return;                       // main redraws the new mode cleanly
+        }
+        if (k == K_5) {                   // toggle normal-mode hold-repeat
+            if (holdNormal) { holdNormal = 0; }
+            else { holdNormal = 1; }
+            return;                       // menu redraws next entry
         }
         while (key() != -1) {}
         lastk = -1;
@@ -467,7 +483,7 @@ void optnMenu() {
                             jumpbuf[jcount] = 0;
                             jumpdigits[jcount] = 0;
                             jumpto = parseJumpDigits(jcount);
-                            clear_rect(18, 8, 60, 8);
+                            clear_rect(18, 8 + ROW0, 60, 8);
                             print_ram(18, 8, jumpbuf);
                         }
                     }
@@ -479,7 +495,7 @@ void optnMenu() {
                             jcount = jcount + 1;
                             jumpbuf[jcount] = 0;
                             jumpto = parseJumpDigits(jcount);
-                            clear_rect(18, 8, 60, 8);
+                            clear_rect(18, 8 + ROW0, 60, 8);
                             print_ram(18, 8, jumpbuf);
                             render();
                         }
@@ -529,6 +545,26 @@ void writeNibble(int value) {
     updateRow(selection / 8);
     advanceAfterWrite();
 }
+// Hold-repeat helpers. One action function shared by the initial key press
+// and by auto-repeat, so held keys behave exactly like repeated taps.
+int isNavKey(int c) {
+    return isLeft(c) || isRight(c) || isUp(c) || isDown(c);
+}
+void navHoldAction(int c) {
+    if (injectMode) {
+        if (isLeft(c)) { injMoveLeft(); }
+        else if (isRight(c)) { injMoveRight(); }
+        else if (isUp(c)) { injValueUp(); }
+        else if (isDown(c)) { injValueDown(); }
+    }
+    else {
+        if (isUp(c)) { moveUp(); }
+        else if (isDown(c)) { moveDown(); }
+        else if (isLeft(c)) { moveLeft(); }
+        else if (isRight(c)) { moveRight(); }
+    }
+}
+
 // No firmware menu state to restore: CWII runs as a plain flat program.
 void main() {
     clear();
@@ -546,6 +582,7 @@ void main() {
         k = key();
         if (k != lastk) {
             lastk = k;
+            holdCount = 0;
             if (k != -1) {
                 if (isMENU(k)) { exitFlag = 1; }   // HOME = clean exit
                 if (exitFlag) {
@@ -597,6 +634,17 @@ void main() {
                     drawStatus();
                     render();
                 }
+            }
+        }
+        else if (k != -1 && isNavKey(k) && (injectMode || holdNormal)) {
+            // Auto-repeat while a navigation key is held. Injection mode
+            // always repeats; normal mode honours the OPTN 5 toggle.
+            holdCount = holdCount + 1;
+            if (holdCount >= holdDelay && ((holdCount - holdDelay) % holdRate) == 0) {
+                navHoldAction(k);
+                clear();
+                drawCurrentScreen();
+                render();
             }
         }
         delay_ms(10);

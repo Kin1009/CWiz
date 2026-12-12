@@ -36,6 +36,14 @@ int nibble = -1;
 int k;
 int lastk = -1;
 int v;
+/* Key hold-repeat for navigation keys (left/right/up/down).
+ * One delay_ms(10) per loop: repeat begins after ~200 ms (holdDelay=20)
+ * and continues about every 50 ms (holdRate=5).
+ * Injection mode always repeats; normal mode repeats only when holdNormal. */
+int holdCount = 0;
+int holdDelay = 20;
+int holdRate = 5;
+int holdNormal = 1;
 char jumpbuf[5];
 int jumpto;
 int jcount;
@@ -463,12 +471,14 @@ void optnMenu() {
         print_ram(0, 16, "3. Execute ROP");
         if (injectMode) { print_ram(0, 24, "4. Normal mode"); }
         else { print_ram(0, 24, "4. Injection mode"); }
-        print_ram(0, 32, "AC: back");
+        if (holdNormal) { print_ram(0, 32, "5. Hold: ON"); }
+        else { print_ram(0, 32, "5. Hold: OFF"); }
+        print_ram(0, 40, "AC: back");
         render();
         while (key() != -1) {}
         lastk = -1;
         k = -1;
-        while (!isAC(k) && k != K_1 && k != K_2 && k != K_3 && k != K_4) {
+        while (!isAC(k) && k != K_1 && k != K_2 && k != K_3 && k != K_4 && k != K_5) {
             k = key();
             if (k == lastk) { k = -1; }
             else { lastk = k; }
@@ -481,6 +491,11 @@ void optnMenu() {
             if (injectMode) { injectMode = 0; }
             else { injEnter(); }
             return;                       // main redraws the new mode cleanly
+        }
+        if (k == K_5) {                   // toggle normal-mode hold-repeat
+            if (holdNormal) { holdNormal = 0; }
+            else { holdNormal = 1; }
+            return;                       // menu redraws next entry
         }
         while (key() != -1) {}
         lastk = -1;
@@ -576,6 +591,25 @@ void restoreMenuState() {
     poke(0xD0D3, 0x00);
     poke(0xD121, 0x00);
 }
+// Hold-repeat helpers. One action function shared by the initial key press
+// and by auto-repeat, so held keys behave exactly like repeated taps.
+int isNavKey(int c) {
+    return isLeft(c) || isRight(c) || isUp(c) || isDown(c);
+}
+void navHoldAction(int c) {
+    if (injectMode) {
+        if (isLeft(c)) { injMoveLeft(); }
+        else if (isRight(c)) { injMoveRight(); }
+        else if (isUp(c)) { injValueUp(); }
+        else if (isDown(c)) { injValueDown(); }
+    }
+    else {
+        if (isUp(c)) { moveUp(); }
+        else if (isDown(c)) { moveDown(); }
+        else if (isLeft(c)) { moveLeft(); }
+        else if (isRight(c)) { moveRight(); }
+    }
+}
 
 void main() {
     poke(0xD137, 0x0E);
@@ -594,6 +628,7 @@ void main() {
         k = key();
         if (k != lastk) {
             lastk = k;
+            holdCount = 0;
             if (k != -1) {
                 if (isMENU(k)) { restoreMenuState(); return; }   // clean return to firmware
                 if (injectMode) {
@@ -639,6 +674,17 @@ void main() {
                     drawStatus();
                     render();
                 }
+            }
+        }
+        else if (k != -1 && isNavKey(k) && (injectMode || holdNormal)) {
+            // Auto-repeat while a navigation key is held. Injection mode
+            // always repeats; normal mode honours the OPTN 5 toggle.
+            holdCount = holdCount + 1;
+            if (holdCount >= holdDelay && ((holdCount - holdDelay) % holdRate) == 0) {
+                navHoldAction(k);
+                clear();
+                drawCurrentScreen();
+                render();
             }
         }
         delay_ms(10);
