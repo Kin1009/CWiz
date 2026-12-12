@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -1223,5 +1224,165 @@ void wt::run_rop() {
                 std::filesystem::remove(raw_rsc, ec2);
             }
         }
+    }
+
+    // ------------------------------------------------- generic RAC model registry
+    // The compiler must work for every RAC model directory, not just 580/880.
+    // The registry is built from tools/rac-compiler/*/config.json at run time,
+    // including models added after this source was written (fx92b, ...).
+    {
+        namespace rm = wiz::rop_model;
+        const auto ids = rm::discover_model_ids();
+        check("rop: model registry discovers the RAC model directories",
+              ids.size() >= 5 && std::find(ids.begin(), ids.end(), "580") != ids.end() &&
+                  std::find(ids.begin(), ids.end(), "880") != ids.end() &&
+                  std::find(ids.begin(), ids.end(), "cy23d") != ids.end(),
+              "count=" + std::to_string(ids.size()));
+
+        for (const auto& dir : rm::discover_dir_names()) {
+            const auto d = rm::load_descriptor_from_dir(rm::model_dir_path(dir));
+            const std::string tag = "rop: model " + dir;
+            check(tag + " descriptor loads", d.valid && d.org != 0 && d.launcher_base != 0 &&
+                                                 d.pivot_addr != 0 && !d.pivot_call.empty(),
+                  d.error);
+            const std::string src = "#rop\n#for " + d.id +
+                                    "\n#launcher common\nint main() { render(); }\n";
+            const auto built = wiz::build_rop(src, d.id);
+            check(tag + " compiles a chain and emits a launcher",
+                  built.ok && !built.bytes.empty() && !built.launcher.empty() &&
+                      built.model == d.id,
+                  built.error.empty() ? hex_of(built.launcher) : built.error);
+            std::string rsc_error;
+            const std::string rsc = wiz::rop_source_to_rsc(src, d.id, "cwiz", rsc_error);
+            check(tag + " emits RAC launcher source",
+                  !rsc.empty() && rsc.find("@section.launcher at") != std::string::npos &&
+                      rsc.find("eval(pr_") != std::string::npos,
+                  rsc_error);
+        }
+
+        // Byte-for-byte compatibility for the two historic models.  These are
+        // the direct-emitter golden launchers; the RAC goldens above pin the
+        // production bytes and both sets must remain unchanged.
+        auto launcher_hex = [](const std::vector<uint8_t>& bytes) {
+            std::string s;
+            for (uint8_t b : bytes) s += wiz::fmt("%02X", b);
+            return s;
+        };
+        auto fnv = [](const std::vector<uint8_t>& bytes) {
+            unsigned long long h = 1469598103934665603ULL;
+            for (uint8_t b : bytes) { h ^= b; h *= 1099511628211ULL; }
+            return wiz::fmt("%016llx", h);
+        };
+        const char* compat_src_580 =
+            "#rop\n#for 580\n#org E9E0\n#launcher common\nint main() { render(); }\n";
+        const char* compat_src_880 =
+            "#rop\n#for 880\n#org E9E0\n#launcher common\nint main() { render(); }\n";
+        const auto c580 = wiz::build_rop(compat_src_580, "580");
+        const auto c880 = wiz::build_rop(compat_src_880, "880");
+        check("rop: 580 direct launcher golden is unchanged",
+              c580.ok && launcher_hex(c580.launcher) ==
+                             "FD243030DA7B3130FE02E0E930D72ED7328931303030741F3248",
+              launcher_hex(c580.launcher));
+        check("rop: 880 direct launcher golden is unchanged",
+              c880.ok && launcher_hex(c880.launcher) == "FD26DEE9C0753230",
+              launcher_hex(c880.launcher));
+        // Same program with the model's default #org (E330) -- pinned from the
+        // pre-change compiler output.
+        const auto c880_default = wiz::build_rop(
+            "#rop\n#for 880\n#launcher common\nint main() { render(); }\n", "880");
+        check("rop: 880 default-org launcher golden is unchanged",
+              c880_default.ok && launcher_hex(c880_default.launcher) == "FD262EE3C0753230",
+              launcher_hex(c880_default.launcher));
+        check("rop: 580 payload golden signature is unchanged",
+              c580.ok && fnv(c580.bytes) == "bd164083632bddc3", fnv(c580.bytes));
+        check("rop: 880 payload golden signature is unchanged",
+              c880.ok && fnv(c880.bytes) == "77327de7569f8696", fnv(c880.bytes));
+        std::string e580, e880;
+        const auto s580 = wiz::rop_source_to_rsc(compat_src_580, "580", "cwiz", e580);
+        const auto s880 = wiz::rop_source_to_rsc(compat_src_880, "880", "cwiz", e880);
+        check("rop: 580 RAC launcher source is unchanged",
+              s580.find("@section.launcher at 0xd180\n\n    hex fd 24 30 30\n"
+                        "    setlr\n    setsfr\n"
+                        "    xr0 = pr_org(main), pr_backup(main)\n"
+                        "    call 09451\n    hex fe 01\n"
+                        "    er14 = eval(pr_org(main) - 2)\n"
+                        "    sp = er14, pop er14\n") != std::string::npos,
+              e580);
+        check("rop: 880 RAC launcher source is unchanged",
+              s880.find("@section.launcher at 0x9268\n\n    hex fd 26\n"
+                        "    eval(pr_backup(main) - 2)\n"
+                        "    call 3275C0\n") != std::string::npos,
+              e880);
+
+        // The analysis path itself: translate the canonical 880 launcher pivot
+        // from disassembly bytes alone (no override file involved).
+        {
+            std::string ev;
+            const uint32_t a880 = rm::analyze_pivot_gadget(rm::model_dir_path("880btg"),
+                                                           "880", &ev);
+            check("rop: 880 pivot recovered by byte signature from ROM disassembly",
+                  a880 == 0x275C0 && ev.find("12-byte") != std::string::npos, ev);
+            const std::string fx_dir0 = rm::model_dir_path("fx92b");
+            std::error_code ec0;
+            if (std::filesystem::is_directory(fx_dir0, ec0)) {
+                const uint32_t afx = rm::analyze_pivot_gadget(fx_dir0, "880", &ev);
+                check("rop: fx92b 880 pivot translated by ROM signature",
+                      afx == 0x22856 && ev.find("12-byte") != std::string::npos, ev);
+            }
+        }
+
+        // A freshly added 880-family model (fx92b) supplies a launcher.json
+        // descriptor.  The translated pivot and the emitted bytes must match
+        // that evidence exactly -- no address is invented by the compiler.
+        const std::string fx_dir = rm::model_dir_path("fx92b");
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(fx_dir + "/launcher.json", ec)) {
+            const auto d = rm::load_descriptor_from_dir(fx_dir);
+            check("rop: fx92b launcher.json selects the 880 family and input area",
+                  d.family == "880" && d.launcher_base == 0x9268 && d.org == 0xE330 &&
+                      d.pivot_evidence.find("launcher.json") != std::string::npos,
+                  d.pivot_evidence);
+            const auto fx = wiz::build_rop(
+                "#rop\n#for fx92b\n#launcher common\nint main() { render(); }\n", "fx92b");
+            std::ifstream in(fx_dir + "/launcher.json");
+            std::stringstream buf;
+            buf << in.rdbuf();
+            const std::string text = buf.str();
+            std::string expected;
+            const size_t at = text.find("\"launcher_bytes\"");
+            if (at != std::string::npos) {
+                const size_t q = text.find('"', at + 16);
+                const size_t q2 = text.find('"', q + 1);
+                if (q != std::string::npos && q2 != std::string::npos) {
+                    for (char c : text.substr(q + 1, q2 - q - 1))
+                        if (!std::isspace((unsigned char)c))
+                            expected += (char)std::toupper((unsigned char)c);
+                }
+            }
+            check("rop: fx92b translated 880 launcher matches launcher.json",
+                  fx.ok && !expected.empty() && launcher_hex(fx.launcher) == expected,
+                  launcher_hex(fx.launcher) + " vs " + expected);
+        }
+
+        // A per-model override must work on a directory the C++ never heard of.
+        const std::string tmp = (std::filesystem::current_path() / "rop-model-override-test").string();
+        std::filesystem::create_directories(tmp, ec);
+        {
+            std::ofstream(tmp + "/config.json") << "{\"overflow_initial_sp\": 59872}";
+            std::ofstream(tmp + "/rop_model.json")
+                << "{\"id\":\"testmodel\",\"family\":\"880\",\"org\":\"0xE330\","
+                   "\"launcher_base\":\"0x9268\",\"memcpy_wrapper\":\"13ea6\","
+                   "\"pivot_gadget\":\"0x12345\"}";
+        }
+        const auto overridden = rm::load_descriptor_from_dir(tmp);
+        check("rop: rop_model.json overrides an unknown model without C++ changes",
+              overridden.valid && overridden.id == "testmodel" && overridden.family == "880" &&
+                  overridden.org == 0xE330 && overridden.launcher_base == 0x9268 &&
+                  overridden.memcpy_wrapper == "13ea6" && overridden.pivot_addr == 0x12345 &&
+                  overridden.pivot_call == "312345",
+              overridden.pivot_call + " " + overridden.memcpy_evidence);
+        std::filesystem::remove(tmp + "/config.json", ec);
+        std::filesystem::remove(tmp + "/rop_model.json", ec);
+        std::filesystem::remove(tmp, ec);
     }
 }

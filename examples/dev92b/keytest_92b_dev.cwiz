@@ -7,6 +7,12 @@
 // flat #for 880 image: it shows the RAW key() scan code in hex (no key text
 // labels), and makes a clean exit by returning from main() on HOME (48).
 //
+// A plain flat image has NO firmware to return to (it replaces the whole ROM).
+// To exit to the fx-92B native MENU, build the hybrid image documented in
+// /Volumes/Code/Wiz/docs/DEV92B_EXIT_TO_MENU.md: cwmode adds this program as a
+// mode and the __wiz_halt self-branch is patched to B 0x34AF2 (the firmware
+// dispatcher resume). No "Bye" frame is drawn; returning from main is enough.
+//
 // Build:  wizc --target 880 -o keytest_92b_dev.bin keytest_92b_dev.cwiz
 #for 880
 
@@ -29,11 +35,9 @@ void main() {
     while (1) {
         k = key();
         // HOME is scan code 48 (0x30) on the 880 / CWII key map (K_HOME).
-        // Returning from main() lands in the boot template's clean halt loop.
+        // Return from main: with the hybrid firmware-patched image the halt
+        // trampoline resumes the firmware menu; no "Bye" text is drawn.
         if (k == 48) {
-            clear();
-            print_ram(0, 0, "Bye");
-            render();
             return;
         }
         if (k != -1) {

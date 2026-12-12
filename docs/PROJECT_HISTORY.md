@@ -796,3 +796,42 @@ After §6 was written, the 92B workstreams completed and were re-verified:
   this is a simulator limitation, not a hardware result.
 * The 92B Algorithm port has a ~40 KB space deficit and no verified UI/key/MENU exit;
   do not claim it complete.
+
+## Appendix D — 2026-12-13: menu exit, universal ROP, editor revamp
+
+### fx-92B exit to native menu (SOLVED, hybrid ROM)
+A plain flat `#for 880` program **is** the whole `rom.bin`, so it cannot return
+to a firmware menu: `return` lands in `__wiz_halt` (`B 0x1DC`) and the old
+source drew "Bye" itself. `exit()`/`preserve()` are cwapp-only; `reset()` emits
+a 580 stub. The working solution is a `cwmode --model 880` hybrid ROM: overlay
+the program at `0x0006`, install it as mode E1, and patch `__wiz_halt` to
+`B 0x34AF2` (instruction after the dispatcher's `BL entry`), which resumes the
+firmware and repaints the native menu. Both DEV sources were patched to drop
+"Bye"; `examples/dev92b/build_hybrid_92b.sh` builds `*.hybrid.bin`. Live proof:
+`/Volumes/System (USB)/tmp/dev92b/exit_work/*-lcd.png` and a fresh boot capture
+`/Volumes/System (USB)/tmp/exit-verify/boot-z.png`. Report:
+`DEV92B_EXIT_TO_MENU.md`.
+
+### Universal ROP compiler and 92B model
+- `compiler/src/rop_model.hpp` (new): generic model-descriptor registry that
+  discovers `tools/rac-compiler/*/config.json`, overlays `gadgets.txt`/
+  `labels.txt`, derives `#org`, launcher base, memcpy wrapper, `exec_main`,
+  and translates the canonical 880 launcher by byte signature from `disas.txt`.
+  580/880 output is byte-identical; 954 checks / 0 failures.
+- `wizc` CLI now accepts any registered `--target` id (`--target fx92b` tested).
+- `tools/rac-compiler/fx92b/`: 77/84 gadgets and 53/54 labels translated from
+  880btg by signature; launcher pivot `0x275C0 → 0x22856` proven by a unique
+  12-byte signature; `hiworld.rsc` statically verified. Live delivery of the
+  `FD 26` token remains unresolved (documented). Report: `DEV92B_ROP.md`.
+
+### CasioEmuMsvc model chooser and editors
+- New `Gui/ModelCatalog.cpp/.h`: data-driven unified model inventory (emulator
+  models + RAC/ROP models), ROP badges, hardware tags, deterministic sort,
+  search, and lookup API. Shell chooser revamped. Report:
+  `CASIO_MODEL_CHOOSER_REVAMP.md`.
+- `WizToolchain.cpp/.h` file-editor UX revamped; new dedicated `.rsc` IDE
+  (`RscEditor.cpp/.h` + `WizEditorPanel.hpp`) with RAC model selector, syntax,
+  compile, chain/launcher preview and diagnostics; registered in `Editors.cpp`.
+  Report: `WIZ_EDITOR_RSC_REVAMP.md`.
+- Full CasioEmuMsvc GUI build verified after restoring 8 plugin files that my
+  earlier rebase conflict resolution had accidentally truncated.

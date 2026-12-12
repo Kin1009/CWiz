@@ -5,6 +5,9 @@
 // The CY-23D original is a #cwapp built with #patch cwreloc1 / #slot 2 and an
 // nX-U16 ROP pivot. None of that applies here: this is a plain, flat CWII
 // program image with CWII (880) scan codes and a U8-safe feature set.
+// A plain flat image replaces the whole ROM and has no firmware to return to;
+// to exit to the native fx-92B MENU, install it in the stock ROM with cwmode
+// and patch __wiz_halt -> B 0x34AF2 (see docs/DEV92B_EXIT_TO_MENU.md).
 // Build: wizc --target 880 -o hex_editor_92b_dev.bin hex_editor_92b_dev.cwiz
 // ============================================================================
 // CWII text grid: 6×8 px cell, 192×64. Layout: 8 bytes/row, 4 data rows.
@@ -586,10 +589,9 @@ void main() {
             if (k != -1) {
                 if (isMENU(k)) { exitFlag = 1; }   // HOME = clean exit
                 if (exitFlag) {
-                    clear();
-                    print_ram(0, 0, "Bye");
-                    render();
-                    return;                        // boot template halts cleanly
+                    // No "Bye" frame: with the hybrid firmware-patched image
+                    // the halt trampoline resumes the native firmware menu.
+                    return;
                 }
                 if (injectMode) {
                     injectKey(k);

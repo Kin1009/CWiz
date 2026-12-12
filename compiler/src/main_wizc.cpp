@@ -197,12 +197,21 @@ static std::string rop_launcher_hex(const std::vector<uint8_t>& bytes) {
 
 static bool compile_rop_one(const std::string& src, const Cli& args, Diag& d,
                             const std::string& text) {
-    std::string target = resolve_target(args, d, src);
-    // CY-23D is an nX-U16/100 sibling of the 580 but has its own RAC model
-    // directory; keep its name distinct so `cy23d/` gadgets are selected.
-    const std::string model = target == "880" || target == "cwii"
-                                  ? "880"
-                                  : (target == "cy23d" ? "cy23d" : "580");
+    // A ROP source may name any registered RAC model via --target; those ids
+    // are not canonical CWiz targets, so resolve them before the strict
+    // target canonicalizer rejects them.  The family target is still used for
+    // the RAM map and emitter.
+    std::string target;
+    if (args.has("target") && rop_model::resolve_model(args.value("target")).valid)
+        target = args.value("target");
+    else
+        target = resolve_target(args, d, src);
+    std::string model_id = target;
+    if (model_id == "cw") model_id = "580";
+    else if (model_id == "cwii") model_id = "880";
+    const auto desc = rop_model::resolve_model(model_id);
+    const std::string model = desc.valid && !desc.id.empty() ? desc.id : "580";
+    const std::string fam_target = desc.family == "880" ? "cwii" : "cw";
     const std::string lang = language_of(src, args.value("lang"));
     const bool emit_rsc = args.has("emit_rsc");
 
@@ -222,14 +231,13 @@ static bool compile_rop_one(const std::string& src, const Cli& args, Diag& d,
 
     if (emit_rsc) {
         std::string rsc_error;
-        const std::string rsc = rop_source_to_rsc(text, model, lang, rsc_error, target);
+        const std::string rsc = rop_source_to_rsc(text, model, lang, rsc_error, fam_target);
         if (rsc.empty()) {
             d.error(rsc_error.empty() ? "cannot emit RAC source" : rsc_error, src);
             return false;
         }
         if (!write_text_file(rsc_path, rsc)) d.fatal("cannot write output: " + rsc_path);
-        d.note(fmt("RAC source: compile with rac.py %s",
-                   model == "880" ? "880btg" : (model == "cy23d" ? "cy23d" : "580vnx")),
+        d.note(fmt("RAC source: compile with rac.py %s", desc.dir.empty() ? model.c_str() : desc.dir.c_str()),
                src);
         const bool tty = stdout_is_tty();
         std::fputs(fmt("%s %s -> %s\n", paint("RSC", style::OK, tty).c_str(),
@@ -238,7 +246,7 @@ static bool compile_rop_one(const std::string& src, const Cli& args, Diag& d,
                    stdout);
         std::fputs(fmt("    [RAC source %s] run rac.py %s to produce the payload\n",
                        model.c_str(),
-                       model == "880" ? "880btg" : (model == "cy23d" ? "cy23d" : "580vnx"))
+                       (desc.dir.empty() ? model : desc.dir).c_str())
                        .c_str(),
                    stdout);
         return true;
@@ -246,7 +254,7 @@ static bool compile_rop_one(const std::string& src, const Cli& args, Diag& d,
 
     RacRopResult rac;
     try {
-        rac = build_rop_rac(text, model, lang, rsc_path, args.value("rac"), target);
+        rac = build_rop_rac(text, model, lang, rsc_path, args.value("rac"), fam_target);
     } catch (const std::exception& e) {
         d.error(e.what(), src);
         return false;
