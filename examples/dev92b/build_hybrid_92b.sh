@@ -41,13 +41,7 @@ fi
 # Generated images for the extra mode (64x16 icon, two 64x13 text bitmaps).
 # The name bitmap is composed from the stock ROM's own label glyphs, so the
 # added app reads like the built-in Calculate / Statistics / ... entries.
-python3 - "$WORK" <<'PY'
-import sys
-from pathlib import Path
-from PIL import Image, ImageDraw
-w=Path(sys.argv[1]); ic=Image.new('RGB',(64,16),'white')
-ImageDraw.Draw(ic).rectangle((1,1,62,14),outline='black'); ic.save(w/'icon64.png')
-PY
+python3 "$DIR/make_mode_icon.py" "$WORK/icon64.png"
 python3 "$DIR/make_mode_label.py" "$STOCK" "$WORK/text_label.png" 'hexEdit'
 cp "$WORK/text_label.png" "$WORK/text0.png"
 cp "$WORK/text_label.png" "$WORK/text1.png"
