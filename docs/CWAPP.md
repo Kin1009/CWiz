@@ -326,12 +326,31 @@ The same 13-entry table is used by `verify_ram_layout.py --target cwapp`, so
 the two tools cannot drift apart. A concise, machine-checkable copy lives in
 [cwizapp-ram-exclusions.md](../cwiz_os/docs/cwizapp-ram-exclusions.md).
 
+## fx-92B Secondaire / CWII (`cwapp_cwii`)
+
+The statement below about "no 880 cwapp target" applies to the plain `fx-880BTG`
+ROM only. The fx-92B Secondaire (CWII / ML620909 / nX-U8/100, EY-007A) has a
+real `#cwapp` target, `cwapp_cwii`. Its RAM map, signature-derived installation
+and verified exit-to-menu trace are documented in
+[DEV92B_CWAPP_EXIT.md](/Volumes/System (USB)/tmp/DEV92B_CWAPP_EXIT.md); a minimal
+source and manifest live in `docs/examples/cwapp_cwii/`.
+
+```
+wizc --target cwapp_cwii --rom <92B rom.bin> project.cwapplink -o app.bin
+```
+
+The app is installed as a cwmode-appended firmware mode, not as a flat image and
+not by patching a plain program's halt. `cwmode::analyze` discovers every patch
+address. `exit()` restores the firmware state and pops PC back into the
+dispatcher, which resumes the firmware main loop and repaints the native menu.
+
 ## fx-880BTG
 
 The fx-880BTG mode table stores one 64x16 two-plane icon and rendered 64x13
-text images per language. There is no 880 cwapp boot template, exit handler or
-runtime target, so a `.cwapplink` project cannot build 880 app code. The builder
-rejects a non-580 base ROM with a precise diagnostic.
+text images per language. There is no plain-880 cwapp boot template, exit handler
+or runtime target, so a `.cwapplink` project cannot build 880 app code against a
+non-CWII 880 base ROM; the 580 builder rejects such a ROM with a precise
+diagnostic.
 
 Use `cwmode --model 880` (or the debugger's Add Modes panel) to add 880 modes
 whose entry points already exist in the firmware. That path requires two 64x13

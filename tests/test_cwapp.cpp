@@ -1,13 +1,18 @@
 // test_cwapp.cpp - cwapp target: a Wiz program living in segment 3 (patched into a
 // firmware) (ported from tests/test_cwapp.py).
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <string>
 
 #include "builtin_rom.hpp"
+#include "build.hpp"
+#include "cwlink.hpp"
+#include "cwmode.hpp"
 #include "harness.hpp"
 #include "patch.hpp"
 #include "sha256.hpp"
+#include "targets.hpp"
 
 using namespace wt;
 
@@ -287,5 +292,100 @@ void wt::run_cwapp() {
               hcw == "2f62e8220c17001ae4a2db96e03ade1c716831e86225cafcb75b9206cdaf42be", hcw);
         check("non-cwapp: cwii runtime image is unchanged",
               hcwii == "cafb81c6772ced28b27b9b70ee1550bee37163fe4ccf0b318d2a159bdba80ee5", hcwii);
+    }
+}
+
+// --- genuine #cwapp for the fx-92B Secondaire (CWII / nX-U8/100) -----------
+void wt::run_cwapp_cwii() {
+    using namespace wiz;
+    const Target& t = get_target("cwapp_cwii");
+    check("cwapp_cwii: target exists with the CWII chip/core and rom_seg != 0",
+          t.name == "cwapp_cwii" && t.chip == "ML620909" && t.core == "nX-U8/100" &&
+              t.planes == 2 && t.rows == 64 && t.rom_seg != 0,
+          fmt("%s %s seg=%d rows=%d", t.chip.c_str(), t.core.c_str(), t.rom_seg, t.rows));
+    check("cwapp_cwii: globals/heap window is below SB2 and the app stack",
+          !t.alloc_windows.empty() && t.alloc_windows[0].first == 0xA800 &&
+              t.alloc_windows[0].second == 0xC9FF);
+    bool has_sb2 = false, has_sys = false;
+    for (const auto& r : t.reserved_ram) {
+        if (r.first == 0xCA54 && r.second == 0xE253) has_sb2 = true;
+        if (r.first == 0x9000 && r.second == 0x91FF) has_sys = true;
+    }
+    check("cwapp_cwii: SB2 and the firmware variable page are excluded", has_sb2 && has_sys);
+    for (const char* alias : {"cwapp880", "cwappcwii", "880app", "cwapp_cwii"}) {
+        auto c = canonical(alias);
+        check(fmt("cwapp_cwii: alias %s canonicalises", alias),
+              c && *c == "cwapp_cwii");
+    }
+
+    const std::string SRC =
+        "#for 880\n"
+        "#cwapp 1 \"TEST\"\n"
+        "void main() { clear(); print(0,8,\"HI\"); render(); while(1){ if(key()==48) exit(); } }\n";
+    const uint32_t ORG = 0x503BA;  // signature-discovered free flash on EY-007A
+    BuildResult br;
+    bool built = true;
+    try {
+        br = build_cwiz(SRC, "cwapp_cwii", "cwapp_cwii_test.cwiz", ORG);
+    } catch (const std::exception& e) {
+        built = false;
+        check(std::string("cwapp_cwii: build fails: ") + e.what(), false);
+    }
+    if (built) {
+        check("cwapp_cwii: app entry and return trampoline are in the 0x5xxxx window",
+              br.syms.count("_APP") && br.syms.at("_APP") > (int)ORG &&
+                  br.syms.count("__cwapp_return") &&
+                  br.syms.at("__cwapp_return") > (int)ORG,
+              br.syms.count("_APP") ? fmt("entry %X", br.syms.at("_APP")) : "no _APP");
+        const int ret = br.syms.at("__cwapp_return");
+        const uint8_t* p = br.rom.data() + ret;
+        check("cwapp_cwii: trampoline loads the 0x9200/0x9201 save pointer",
+              p[0] == 0x10 && p[1] == 0x90 && p[2] == 0x00 && p[3] == 0x92 &&
+                  p[4] == 0x10 && p[5] == 0x91 && p[6] == 0x01 && p[7] == 0x92);
+        check("cwapp_cwii: no 580 mode-menu call or D111/D113 poke in the trampoline",
+              br.full_asm.find("2AD4C") == std::string::npos &&
+                  br.full_asm.find("D111") == std::string::npos &&
+                  br.full_asm.find("D113") == std::string::npos);
+        check("cwapp_cwii: exit returns with POP PC into the cwmode dispatcher",
+              br.full_asm.find("pop pc") != std::string::npos);
+    }
+
+    // The full link path is exercised when a real CWII ROM is available.  It
+    // is deliberately optional: the unit suite must run without /Applications.
+    const char* env_rom = std::getenv("WIZ_92B_ROM");
+    std::string rom_path = env_rom ? env_rom
+        : "/Applications/CasioEmuMsvc.app/Contents/MacOS/models/fx-92B Secondaire/rom.bin";
+    bool ok = false;
+    std::vector<uint8_t> base = read_binary_file(rom_path, &ok);
+    if (ok && base.size() >= 0x60000) {
+        namespace fs = std::filesystem;
+        fs::path dir = fs::temp_directory_path() / "wiz_cwapp_cwii_test";
+        fs::create_directories(dir);
+        const std::string src_path = (dir / "app.cwiz").string();
+        const std::string project_path = (dir / "project.cwapplink").string();
+        write_text_file(src_path, SRC);
+        write_text_file(project_path, "#nosharedruntime\napp.cwiz\n");
+        const CwappLinkResult lr = build_cwapplink(project_path, base, false);
+        check("cwapp_cwii: .cwapplink builds a 92B ROM without --force", lr.ok, lr.error);
+        if (lr.ok) {
+            check("cwapp_cwii: the linked image is a complete ROM",
+                  lr.rom.size() == base.size() && lr.apps.size() == 1);
+            const cwmode::Analysis a = cwmode::analyze(base, cwmode::Model::Cw880);
+            check("cwapp_cwii: the base ROM has valid CWII signatures", a.ok, a.error);
+            check("cwapp_cwii: cwmode incremented the firmware mode count",
+                  a.ok && lr.rom[a.mode_num_addr] == (uint8_t)(a.mode_count + 1));
+            if (a.ok) {
+                // The mode dispatcher must BL the app entry.  BL encoding is
+                // 01 F{(addr>>16)&0xf} lo hi, stored little-endian as F5 01 lo hi
+                // for a 0x5xxxx target (see cwmode::BL / the live disassembly).
+                const uint32_t entry = lr.apps[0].entry;
+                const uint8_t bl[4] = {0x01, 0xF5, (uint8_t)(entry & 0xFF),
+                                       (uint8_t)((entry >> 8) & 0xFF)};
+                bool launches_app = false;
+                for (size_t i = 0; i + 4 <= lr.rom.size(); i++)
+                    if (std::memcmp(lr.rom.data() + i, bl, 4) == 0) { launches_app = true; break; }
+                check("cwapp_cwii: cwmode dispatcher calls the app's _APP", launches_app);
+            }
+        }
     }
 }

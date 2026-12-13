@@ -1,0 +1,21 @@
+// Minimal genuine #cwapp program for the fx-92B Secondaire (CWII / EY-007A).
+// Build with the 92B cwapplink builder (do NOT use a flat --target 880 image):
+//   wizc --target cwapp_cwii --rom <92B rom.bin> project.cwapplink -o app.bin
+//
+// HOME (scan code 48 on CWII) calls exit(), which restores the firmware state
+// and pops PC back into the cwmode dispatcher -> native menu.
+#for 880
+#cwapp 1 "92BAPP"
+
+void main() {
+    clear();
+    print(0, 8, "CWAPP OK");
+    print(0, 16, "HOME=EXIT");
+    render();
+    while (1) {
+        if (key() == 48) {
+            exit();
+        }
+        delay_ms(10);
+    }
+}

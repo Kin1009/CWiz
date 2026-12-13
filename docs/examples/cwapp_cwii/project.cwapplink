@@ -1,0 +1,4 @@
+# fx-92B Secondaire cwapp project - one genuine #cwapp firmware app.
+# Build: wizc --target cwapp_cwii --rom <92B rom.bin> project.cwapplink -o app.bin
+#nosharedruntime
+menu_exit.cwiz
