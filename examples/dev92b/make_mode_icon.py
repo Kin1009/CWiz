@@ -49,11 +49,12 @@ if mode == 'hex':
         y0 = r * 8
         for i, ch in enumerate(text):
             draw_char(ch, x0 + i * cell_w, y0, BLACK)
-    # inverse rectangle around "AD" with ONE pixel overflow
-    ax0, ax1 = x0 - 1, x0 + 2 * cell_w
-    ay0, ay1 = -1, 8
-    for y in range(max(0, ay0), min(H, ay1 + 1)):
-        for x in range(max(0, ax0), min(W, ax1 + 1)):
+    # inverse rectangle tightly around the "AD" cells: no overflow, and it
+    # does not extend into the B9 row below (AD ink ends at row 6, row 7 blank)
+    ax0, ax1 = x0, x0 + 2 * cell_w - 1
+    ay0, ay1 = 0, 7
+    for y in range(ay0, ay1 + 1):
+        for x in range(ax0, ax1 + 1):
             px[x, y] = BLACK
     # redraw "AD" in white inside the inverse block
     for i, ch in enumerate('AD'):

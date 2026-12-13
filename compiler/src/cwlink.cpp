@@ -421,6 +421,8 @@ CwappLinkResult build_cwapplink_cwii(const std::string& manifest_path,
                                           (uint32_t)ret->second));
             p.app.text = built.cwapp_text;
             if (p.app.text.empty()) p.app.text = basename_of(e.path);
+            if (!built.cwapp_icon.empty())
+                p.app.icon = resolve_relative(e.path, built.cwapp_icon);
             if (built.rom.size() <= code_base) {
                 out.error = "the compiled app has no code at its ORG";
                 out.error_file = e.path;
@@ -464,9 +466,17 @@ CwappLinkResult build_cwapplink_cwii(const std::string& manifest_path,
     for (size_t i = 0; i < prepared.size(); i++)
         prepared[i].app.mode_code = (uint8_t)(0xE1 + i);
     std::vector<cwmode::ModeSpec> modes;
-    const cwmode::Image icon = cwmode::prepare_mode_icon(blank_image(64, 16),
-                                                         cwmode::Model::Cw880);
     for (const Prepared92& p : prepared) {
+        cwmode::Image icon = blank_image(64, 16);
+        if (!p.app.icon.empty()) {
+            std::string image_error;
+            if (!cwmode::load_image(p.app.icon, icon, image_error)) {
+                out.error = "cannot load 92B mode icon: " + image_error;
+                out.error_file = p.app.icon;
+                return out;
+            }
+        }
+        icon = cwmode::prepare_mode_icon(icon, cwmode::Model::Cw880);
         cwmode::ModeSpec m;
         m.code = p.app.mode_code;
         m.icon = icon;
