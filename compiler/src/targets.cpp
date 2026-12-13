@@ -4,6 +4,8 @@
 #include <cstdlib>
 #include <unordered_map>
 
+#include "ram_policy.hpp"
+
 namespace wiz {
 
 // var_limit stops the allocator before SB2 (the shadow screen buffer):
@@ -33,15 +35,26 @@ const Target TARGET_CW{"cw", "ML620906", "template_ML620906.asm", 0xD000, 0xD000
 //     idle loop at 0x611A), so the whole 0xE254..0xEFFF band is excluded.
 //   * SFRs 0xF000..0xF04F and 0xF220..0xF224, SB1 0xF800..0xFFFF, plus the
 //     three immutable singletons are hardware-owned.
+// User-supplied exclusions (fx-92B research notes): 0x9000-0x9185 (already
+// inside the firmware variable page), 0xC620-0xC62F, 0xC860-0xCA53
+// ("Registers backup (used in math input)", excluded by default and relaxable
+// with -DWIZ_92B_ALLOW_REG_BACKUP), both LCD screen buffers (SB1 0xF800-0xFFFF,
+// SB2 0xCA54-0xE253), and the injection window 0xE330-0xE42F by default or
+// 0xE330-0xEC10 with -DWIZ_92B_EXTENDED_INJECT (inside the 0xE254-0xEFFF
+// firmware band).  ram_policy.hpp is the single source of truth for these
+// ranges; the allocator skips every reserved_ram entry, so globals, locals,
+// the preserve block and the runtime heap never land there.  The three
+// immutable singletons (F0C3/F0D1/F310) are hardened separately in targets.hpp.
+// alloc_windows stays the one contiguous legal band 0xA800-0xC9FF: the
+// forbidden sub-spans are removed through reserved_ram, which both allocators
+// already honour.  ram92b::carve() exposes the resulting effective windows.
 // rom_seg = 5: the app is installed in the 0x5xxxx ROM window (the 880 logical
 // segment used by template_cwapp_880.asm), so ROM tables need DSRI #5.  It also
 // enables the exit()/preserve() builtins, which is the point of this target.
 const Target TARGET_CWAPP_CWII{
     "cwapp_cwii", "ML620909", "template_cwapp_880.asm", 0x9000, 0x9000,
     0xA800, 0xCA00, 2, 5, 64, "nX-U8/100", 0,
-    {{0x9000, 0x91FF}, {0x9200, 0x97FF}, {0x9800, 0xA7FF}, {0xCA54, 0xE253},
-     {0xE254, 0xEFFF}, {0xF000, 0xF04F}, {0xF220, 0xF224}, {0xF800, 0xFFFF},
-     {0xF0C3, 0xF0C3}, {0xF0D1, 0xF0D1}, {0xF310, 0xF310}},
+    ram92b::target_reserved_ram(),
     {{0xA800, 0xC9FF}}};
 // cwapp RAM exclusion map (inclusive).  The eight forbidden ranges and the three
 // immutable single addresses come from the fx-580VN X firmware/OS contract; the

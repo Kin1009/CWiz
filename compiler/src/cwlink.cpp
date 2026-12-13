@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -17,6 +18,7 @@
 #include "cwmode.hpp"
 #include "font6x8.hpp"
 #include "patch.hpp"
+#include "ram_policy.hpp"
 
 namespace wiz {
 namespace {
@@ -310,6 +312,51 @@ static bool erased_range(const std::vector<uint8_t>& rom, uint32_t at, uint32_t 
     return true;
 }
 
+// fx-92B only: check the compiled app's RAM footprint against the user's
+// exclusion policy before any block is staged.  Globals/locals/preserve are
+// placed by the allocator, which already skips reserved_ram; the runtime heap
+// is one contiguous block, so the EQU window and the preserve state block are
+// the definitive things to validate here.  No address is hardcoded: they all
+// come from build.cpp's emitted listing and ram_policy.hpp.
+static bool cwii_ram_policy_ok(const BuildResult& built, std::string& why) {
+    namespace p = wiz::ram92b;
+    std::string inj;
+    if (!p::injection_window_ok(&inj)) {
+        why = inj;
+        return false;
+    }
+    auto equ = [&](const std::string& name, uint32_t& value) -> bool {
+        const std::string key = name + " EQU ";
+        const size_t at = built.full_asm.find(key);
+        if (at == std::string::npos) return false;
+        const char* text = built.full_asm.c_str() + at + key.size();
+        char* end = nullptr;
+        const unsigned long v = std::strtoul(text, &end, 16);
+        if (end == text || v > 0xFFFFul) return false;
+        value = (uint32_t)v;
+        return true;
+    };
+    uint32_t heap_lo = 0, heap_hi = 0;
+    if (equ("__HEAP_LO", heap_lo) && equ("__HEAP_HI", heap_hi) && heap_lo <= heap_hi) {
+        const size_t bytes = (size_t)heap_hi - heap_lo + 1;
+        if (p::overlaps(heap_lo, bytes)) {
+            why = fmt("app heap window %04X-%04X overlaps %s", heap_lo, heap_hi,
+                      p::hit_name(heap_lo, bytes));
+            return false;
+        }
+    }
+    auto state = built.syms.find("__cwapp_preserve_state");
+    if (state != built.syms.end()) {
+        const uint32_t a = (uint32_t)state->second;
+        const size_t bytes = (size_t)kCwappPreserveStateBytes;
+        if (p::overlaps(a, bytes)) {
+            why = fmt("app preserve state at %04X overlaps %s", a, p::hit_name(a, bytes));
+            return false;
+        }
+    }
+    return true;
+}
+
 CwappLinkResult build_cwapplink_cwii(const std::string& manifest_path,
                                      const std::vector<uint8_t>& base_rom, bool force) {
     CwappLinkResult out;
@@ -352,6 +399,13 @@ CwappLinkResult build_cwapplink_cwii(const std::string& manifest_path,
             if (!built.cwapp) {
                 out.error = "not a #cwapp source: add '#for 880' and '#cwapp'";
                 out.error_file = e.path;
+                return out;
+            }
+            std::string ram_error;
+            if (!cwii_ram_policy_ok(built, ram_error)) {
+                out.error = ram_error;
+                out.error_file = e.path;
+                out.error_line = e.line;
                 return out;
             }
             auto sym = built.syms.find("_APP");

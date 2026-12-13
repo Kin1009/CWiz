@@ -16,6 +16,7 @@
 #include "cpre.hpp"
 #include "cwiz.hpp"
 #include "cwx_find.hpp"
+#include "ram_policy.hpp"
 #include "wiz.hpp"
 
 namespace wiz {
@@ -436,6 +437,15 @@ static void validate_preserve_ranges(const std::vector<PreserveRange>& ranges,
                                    "save area 0x%04lX..0x%04lX", r.addr, end, save_lo, save_hi),
                                r.line, 0, "choose an address outside the saved stack",
                                "build.preserve-save-area");
+        // fx-92B: a snapshot may not read live firmware RAM.  The cwapp_cwii
+        // exclusion map (firmware vars, register windows, both screen buffers,
+        // injection space) is authoritative; the 580 target is unchanged.
+        if (tg.name == "cwapp_cwii" && ram92b::overlaps((uint32_t)r.addr, (size_t)r.len))
+            throw CompileError(
+                fmt("#preserve range %04lX..%04lX touches %s (fx-92B forbidden RAM)",
+                    r.addr, end, ram92b::hit_name((uint32_t)r.addr, (size_t)r.len)),
+                r.line, 0, "choose an address outside the cwapp_cwii exclusion map",
+                "build.preserve-forbidden-ram");
         for (size_t j = 0; j < i; j++) {
             const PreserveRange& p = ranges[j];
             const unsigned long p_end = p.addr + p.len - 1;
@@ -476,6 +486,18 @@ static BuildResult finish(const std::string& body, const std::map<std::string, i
         }
     } else {
         hi = is_cwapp_target(tg) ? 0xEDE0 : 0xEF00;
+    }
+    if (tg.name == "cwapp_cwii") {
+        // The runtime heap is one contiguous free block from __HEAP_LO to
+        // __HEAP_HI.  The window's end (0xC9FF) is past the user's C620-C62F
+        // and C860-CA53 exclusions, so clamp it to the first forbidden span
+        // above the watermark; otherwise the heap could overwrite live
+        // firmware RAM at runtime even though the allocator skipped it.
+        if (ram92b::overlaps((uint32_t)lo, 1))
+            throw CompileError(fmt("the cwapp_cwii heap floor %04X is in forbidden RAM (%s)",
+                                   lo, ram92b::hit_name((uint32_t)lo, 1)),
+                               0, 0, "reduce global/array usage", "memory.forbidden-ram");
+        hi = (int)ram92b::heap_ceiling((uint32_t)lo, (uint32_t)hi);
     }
     if (hi < 0 || lo >= hi)
         throw CompileError("no RAM left for the heap", 0, 0,
