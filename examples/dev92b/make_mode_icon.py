@@ -1,58 +1,84 @@
 #!/usr/bin/env python3
-"""Generate a 64x16 CWII main-menu icon in the same two-tone pixel style as the
-stock fx-92B mode icons (Calculate, Table, Math Box, ...).
+"""Generate the fx-92B hex-editor mode icon (64x16, two-plane CWII artwork).
 
-The icon is a small memory/hex grid with one inverse-selected cell.  Firmware
-icons are two 1bpp bit-planes packed by cwmode's pack_set3: a white pixel (255)
-sets no bits, black (0) sets both, dark gray (85) sets plane 0.  The artwork is
-centred in the same 22px-wide band used by the built-in icons.
+Default sketch: the editor's own 6x8 Wiz font renders "AD 20"; an inverse-video
+rectangle with ~2px overflow covers the first byte "AD", exactly like the
+inverse-selected cell in the hex editor.  Use --grid for the earlier memory
+grid design.
 
-Usage: make_mode_icon.py <out.png>
+Firmware pack_set3 encodes: white pixel -> no bits, black -> both planes,
+dark gray -> plane 0.  Usage: make_mode_icon.py <out.png> [--grid]
 """
+import re
 import sys
 from pathlib import Path
 from PIL import Image
 
 out = Path(sys.argv[1])
+mode = 'grid' if '--grid' in sys.argv else 'hex'
+W, H = 64, 16
 WHITE, GRAY, BLACK = 255, 85, 0
-im = Image.new('L', (64, 16), WHITE)
+im = Image.new('L', (W, H), WHITE)
 px = im.load()
 
-# Outer frame: 22px wide, centred (x=21..42), 13px tall (y=1..13)
-def rect(x0, y0, x1, y1, color):
-    for x in range(x0, x1 + 1):
-        px[x, y0] = color
-        px[x, y1] = color
-    for y in range(y0, y1 + 1):
-        px[x0, y] = color
-        px[x1, y] = color
+# --- the Wiz 6x8 font, verbatim from compiler/src/font6x8.hpp -------------
+src = Path('/Volumes/Code/Wiz/compiler/src/font6x8.hpp').read_text()
+body = src.split('FONT6X8[] = {', 1)[1].split('};', 1)[0]
+FONT = [int(x, 0) for x in re.findall(r'0x[0-9A-Fa-f]+', body)]
 
-def fill(x0, y0, x1, y1, color):
-    for y in range(y0, y1 + 1):
-        for x in range(x0, x1 + 1):
-            px[x, y] = color
 
-rect(21, 1, 42, 13, GRAY)          # memory chip / grid frame
-# two columns x four rows of byte cells
-col_x = [(23, 31), (33, 41)]
-row_y = [(3, 4), (6, 7), (9, 10), (12, 13)]
-for r, (y0, y1) in enumerate(row_y):
-    for c, (x0, x1) in enumerate(col_x):
+def glyph(ch):
+    return FONT[(ord(ch) - 32) * 8:(ord(ch) - 32) * 8 + 8]
+
+
+def draw_char(ch, x, y, color):
+    g = glyph(ch)
+    for row in range(8):
+        for col in range(6):
+            if g[row] & (0x80 >> col) and 0 <= x + col < W and 0 <= y + row < H:
+                px[x + col, y + row] = color
+
+
+if mode == 'hex':
+    text = 'AD 20'
+    cell_w = 6
+    total = len(text) * cell_w
+    x0 = (W - total) // 2
+    y0 = (H - 8) // 2
+    # draw whole string in black first
+    for i, ch in enumerate(text):
+        draw_char(ch, x0 + i * cell_w, y0, BLACK)
+    # inverse rectangle around the first byte "AD" with 2px overflow
+    ax0, ax1 = x0 - 2, x0 + 2 * cell_w + 1
+    ay0, ay1 = y0 - 2, y0 + 8 + 1
+    for y in range(max(0, ay0), min(H, ay1 + 1)):
+        for x in range(max(0, ax0), min(W, ax1 + 1)):
+            px[x, y] = BLACK
+    # redraw "AD" in white inside the inverse block
+    for i, ch in enumerate('AD'):
+        draw_char(ch, x0 + i * cell_w, y0, WHITE)
+else:
+    def rect(x0, y0, x1, y1, color):
         for x in range(x0, x1 + 1):
-            px[x, y0] = GRAY
-            px[x, y1] = GRAY
+            px[x, y0] = color
+            px[x, y1] = color
         for y in range(y0, y1 + 1):
-            px[x0, y] = GRAY
-            px[x1, y] = GRAY
-        # a couple of lit bits inside each cell
-        px[x0 + 2, y0 + 1] = BLACK
-        px[x1 - 2, y0 + 1] = BLACK
-
-# inverse-selected cell (the editor cursor), matching the editor's inverse glyph
-fill(23, 6, 31, 7, BLACK)
-for x in range(24, 31):
-    px[x, 6] = WHITE
+            px[x0, y] = color
+            px[x1, y] = color
+    def fill(x0, y0, x1, y1, color):
+        for y in range(y0, y1 + 1):
+            for x in range(x0, x1 + 1):
+                px[x, y] = color
+    rect(21, 1, 42, 13, GRAY)
+    for y0 in (3, 6, 9, 12):
+        for x0 in (23, 33):
+            rect(x0, y0, x0 + 8, y0 + 1, GRAY)
+            px[x0 + 2, y0 + 1] = BLACK
+            px[x0 + 6, y0 + 1] = BLACK
+    fill(23, 6, 31, 7, BLACK)
+    for x in range(24, 31):
+        px[x, 6] = WHITE
 
 im.save(out)
-im.resize((64 * 8, 16 * 8), Image.NEAREST).save(Path(out).with_name('icon-preview.png'))
-print('icon written to', out)
+im.resize((W * 8, H * 8), Image.NEAREST).save(out.with_name('icon-preview.png'))
+print(f'icon ({mode}) written to {out}')
