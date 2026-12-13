@@ -42,7 +42,7 @@ fi
 # The name bitmap is composed from the stock ROM's own label glyphs, so the
 # added app reads like the built-in Calculate / Statistics / ... entries.
 python3 "$DIR/make_mode_icon.py" "$WORK/icon64.png"
-python3 "$DIR/make_mode_label.py" "$WORK/text_label.png" 'Hex Editor' '' 'tor'
+python3 "$DIR/make_mode_label.py" "$WORK/text_label.png" 'Hex Editor' '' 'He:+1,Ed:+1,it:+1,or:-1,di:-1'
 cp "$WORK/text_label.png" "$WORK/text0.png"
 cp "$WORK/text_label.png" "$WORK/text1.png"
 

@@ -40,23 +40,24 @@ def draw_char(ch, x, y, color):
 
 
 if mode == 'hex':
-    text = 'AD 20'
+    rows = ['AD 20', 'B9 A7']
     cell_w = 6
-    total = len(text) * cell_w
+    total = len(rows[0]) * cell_w
     x0 = (W - total) // 2
-    y0 = (H - 8) // 2
-    # draw whole string in black first
-    for i, ch in enumerate(text):
-        draw_char(ch, x0 + i * cell_w, y0, BLACK)
-    # inverse rectangle around the first byte "AD" with 2px overflow
-    ax0, ax1 = x0 - 2, x0 + 2 * cell_w + 1
-    ay0, ay1 = y0 - 2, y0 + 8 + 1
+    # two 8px rows fill the 16px icon exactly
+    for r, text in enumerate(rows):
+        y0 = r * 8
+        for i, ch in enumerate(text):
+            draw_char(ch, x0 + i * cell_w, y0, BLACK)
+    # inverse rectangle around "AD" with ONE pixel overflow
+    ax0, ax1 = x0 - 1, x0 + 2 * cell_w
+    ay0, ay1 = -1, 8
     for y in range(max(0, ay0), min(H, ay1 + 1)):
         for x in range(max(0, ax0), min(W, ax1 + 1)):
             px[x, y] = BLACK
     # redraw "AD" in white inside the inverse block
     for i, ch in enumerate('AD'):
-        draw_char(ch, x0 + i * cell_w, y0, WHITE)
+        draw_char(ch, x0 + i * cell_w, 0, WHITE)
 else:
     def rect(x0, y0, x1, y1, color):
         for x in range(x0, x1 + 1):
