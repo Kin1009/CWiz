@@ -229,6 +229,12 @@ static const char ROP_DB_580[] = R"ROPDB(
 08C0C fill_screen
 08F02 str_decompress_print
 09F3C delay
+19536 verify_eq
+195C0 verify_ne
+19516 verify_gt
+19526 verify_lt
+194F6 verify_ge
+19506 verify_le
 0A1CE _start
 293D8 main
 09440 buf1_to_buf2

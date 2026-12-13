@@ -316,7 +316,7 @@ void wt::run_cwapp_cwii() {
     check("cwapp_cwii: SB2 and the firmware variable page are excluded", has_sb2 && has_sys);
     for (const char* alias : {"cwapp880", "cwappcwii", "880app", "cwapp_cwii"}) {
         auto c = canonical(alias);
-        check(fmt("cwapp_cwii: alias %s canonicalises", alias),
+        check(fmt("cwapp_cwii: target alias %s still canonicalises", alias),
               c && *c == "cwapp_cwii");
     }
 
@@ -511,6 +511,39 @@ void wt::run_cwapp_880plus() {
                           lr.rom[0x49E80] == base[0x49E80]);
                 check("cwapp_880plus: base ROM is not modified in memory",
                       base[a.mode_num_addr] == a.canon.mode_count);
+
+                // Root-cause regression: a large #cwapp (the hex editor) does
+                // not fit in the executable segment-5 window (0x5C812..0x5DFFF)
+                // and would BRK into the firmware's `B $` halt vector.  It must
+                // be relocated to the fully mapped segment 6 at 0x60000, with
+                // its ROM-table DSRI prefixes retargeted to bank 6.
+                std::string big = "#for 880\n#cwapp 1 \"BIG\"\nrom8 char pad[7000] = {";
+                for (int i = 0; i < 7000; i++) big += (i ? ",1" : "1");
+                big += "};\nvoid main() { clear(); if (pad[0] == 1) print(0,8,\"OK\"); "
+                       "render(); while(1){ if(key()==48) exit(); } }\n";
+                const std::string big_src_path = (dir / "big.cwiz").string();
+                const std::string big_project_path = (dir / "big.cwapplink").string();
+                write_text_file(big_src_path, big);
+                write_text_file(big_project_path, "#nosharedruntime\nbig.cwiz\n");
+                const CwappLinkResult big_link = build_cwapplink(big_project_path, base, false);
+                check("cwapp_880plus: oversized cwapp links without --force", big_link.ok,
+                      big_link.error);
+                if (big_link.ok) {
+                    check("cwapp_880plus: oversized cwapp is relocated to segment 6",
+                          big_link.apps.size() == 1 && big_link.apps[0].base == 0x60000 &&
+                              big_link.apps[0].entry >= 0x60000,
+                          big_link.apps.empty() ? "no app" : fmt("base %X entry %X",
+                              big_link.apps[0].base, big_link.apps[0].entry));
+                    const uint32_t be = big_link.apps[0].entry;
+                    check("cwapp_880plus: relocated entry begins with PUSH LR",
+                          be + 2 <= big_link.rom.size() && big_link.rom[be] == 0xCE &&
+                              big_link.rom[be + 1] == 0xF8);
+                    size_t dsri6 = 0;
+                    for (size_t i = big_link.apps[0].base; i + 1 < big_link.rom.size(); i += 2)
+                        if (big_link.rom[i] == 0x06 && big_link.rom[i + 1] == 0xE3) dsri6++;
+                    check("cwapp_880plus: relocated ROM tables use DSRI #6", dsri6 > 0,
+                          fmt("%zu prefixes", dsri6));
+                }
             }
         }
     }

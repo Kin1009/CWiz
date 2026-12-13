@@ -19,7 +19,7 @@
 namespace wiz {
 namespace {
 
-static std::string prev_target_for;  // enforce #cwapp only after #for 580
+static std::string prev_target_for;  // enforce #cwapp after #for 580 / 880 / cwii
 
 std::vector<CwizOrigin>& origins() {
     static std::vector<CwizOrigin> v;
@@ -40,6 +40,28 @@ std::string rstrip(const std::string& s) {
     return s.substr(0, n);
 }
 std::string strip(const std::string& s) { return rstrip(lstrip(s)); }
+
+// `cwapp_cwii` / `cwapp_880plus` are internal target ids for `--target` only.
+// A source never spells them: it writes `#cwapp` after `#for 580`, `#for 880`
+// or `#for cwii`.  Keep the hint in one place so the compiler and the linter
+// agree on the wording.
+const char* const kCwappSpellingHint =
+    "write '#cwapp' after '#for 580', '#for 880' or '#for cwii'";
+
+std::string target_key(const std::string& s) {
+    std::string key;
+    for (char c : s) {
+        if (c == ' ' || c == '\t' || c == '-' || c == '_') continue;
+        key += (char)std::tolower((unsigned char)c);
+    }
+    return key;
+}
+
+bool is_internal_cwapp_spelling(const std::string& s) {
+    const std::string key = target_key(s);
+    return key == "cwappcwii" || key == "cwapp880" || key == "880app" ||
+           key == "cwapp880plus" || key == "880plusapp" || key == "cwapp880plusapp";
+}
 
 // The freestanding headers supported by this target.  They are compiled into
 // the binary: the toolchain has no host include path and no libc.
@@ -666,6 +688,13 @@ private:
             return;
         }
 
+        // The internal CWII app target ids are CLI (`--target`) spellings, not
+        // source directives.  Reject them with the canonical source spelling.
+        if (is_internal_cwapp_spelling(name))
+            throw CwizError("#" + name + " is an internal target id, not a source directive; " +
+                                kCwappSpellingHint,
+                            line, 0, kCwappSpellingHint, "preproc.internal-target-id");
+
         // `#cwapp-replace N` is spelled with a hyphen, which ident_char() does
         // not accept, so the generic directive parser above sees name "cwapp"
         // and rest "-replace N".  Handle it before the #cwapp branch.
@@ -826,6 +855,10 @@ private:
                 std::string p = strip(part);
                 if (p.empty()) continue;
                 if (to_lower(p) == "all") { wanted.push_back("all"); continue; }
+                if (is_internal_cwapp_spelling(p))
+                    throw CwizError("#for: '" + p + "' is an internal target id, not a source "
+                                    "section; " + kCwappSpellingHint,
+                                    line, 0, kCwappSpellingHint, "preproc.internal-target-id");
                 std::string canon;
                 if (!canonical_target_name(p, canon))
                     throw CwizError("#for: unknown target '" + p + "'", line, 0,
@@ -843,14 +876,16 @@ private:
             return;
         }
         if (name == "cwapp") {
-            // `#cwapp` valid after `#for 580` or `#for 880`/`cwapp_cwii` (880 CWII port).
+            // `#cwapp` is the only source spelling for a firmware app.  It is
+            // valid after `#for 580` (fx-580VN X) or after `#for 880` / `#for
+            // cwii` (the CWII family); the internal target id is chosen by the
+            // build pipeline, never by the source.
             bool is580 = prev_target_for.find("580") != std::string::npos;
-            bool is880 = prev_target_for.find("880") != std::string::npos || prev_target_for.find("cwapp_cwii") != std::string::npos;
+            bool is880 = prev_target_for.find("880") != std::string::npos;
             if (!is580 && !is880) {
-                throw CwizError("#cwapp requires #for 580 or #for 880/cwapp_cwii before it (found: #for " +
-                                    prev_target_for + ")",
-                                line, 0, "add '#for 580' or '#for 880' before '#cwapp'",
-                                "preproc.directive-order");
+                throw CwizError("#cwapp requires #for 580, #for 880 or #for cwii before it "
+                                "(found: #for " + prev_target_for + ")",
+                                line, 0, kCwappSpellingHint, "preproc.directive-order");
             }
             has_cwapp_ = true;
             preserve_.clear();
@@ -921,8 +956,8 @@ private:
             // starts at 0 and a #cwapp image is placed by its patch slot, so
             // here the value is metadata rather than an assembler ORG.
             if (!has_cwapp_)
-                throw CwizError("#org is only meaningful in a #cwapp or #rop source",
-                                line, 0, "add '#cwapp' after '#for 580', or remove '#org'",
+                throw CwizError("#org is only meaningful in a #cwapp or #rop source", line, 0,
+                                std::string(kCwappSpellingHint) + ", or remove '#org'",
                                 "preproc.directive-context");
             unsigned long val = 0;
             std::string err;

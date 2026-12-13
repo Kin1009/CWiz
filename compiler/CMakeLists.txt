@@ -76,6 +76,7 @@ add_executable(wiztests
   ${WIZ_TESTS_DIR}/test_v03.cpp
   ${WIZ_TESTS_DIR}/test_v03b.cpp
   ${WIZ_TESTS_DIR}/test_cwapp.cpp
+  ${WIZ_TESTS_DIR}/test_cwapp_directive.cpp
   ${WIZ_TESTS_DIR}/test_cwicon.cpp
   ${WIZ_TESTS_DIR}/test_preserve.cpp
   ${WIZ_TESTS_DIR}/test_cwiz.cpp

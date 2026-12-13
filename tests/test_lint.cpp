@@ -107,8 +107,8 @@ void wt::run_lint() {
     }
     {
         auto d = lint("#for 880\n#cwapp\nint main() { return 0; }\n");
-        check("lint: #cwapp after the wrong target",
-              has(d, "preproc/cwapp-order") && find_rule(d, "preproc/cwapp-order")->line == 2);
+        check("lint: #cwapp after #for 880 is a CWII app",
+              !has(d, "preproc/cwapp-order"));
     }
     {
         auto d = lint("#for 580\n#cwapp\n#slot 3\nint main() { return 0; }\n", "t.cwiz", "cwapp");

@@ -835,3 +835,39 @@ firmware and repaints the native menu. Both DEV sources were patched to drop
   Report: `WIZ_EDITOR_RSC_REVAMP.md`.
 - Full CasioEmuMsvc GUI build verified after restoring 8 plugin files that my
   earlier rebase conflict resolution had accidentally truncated.
+
+## Appendix E — fx-880BTG PLUS port and hybrid removal (2026-12-13)
+
+### New target and model
+- `cwapp_880plus` target: ML620909 / nX-U16/100 (`u16_mode: true` on FY‑523A),
+  signature-derived RAM/flash layout (`_APP 0x5C81A`, `__cwapp_return 0x5D490`,
+  mode table `0x655E`, string table `0x6938`, idle `0x731C`). Live HOME→native-menu
+  proof with breakpoint trace in `DEV880PLUS_CWAPP.md`.
+- `880btgplus` RAC model: 83/84 gadgets, 53/54 labels translated from 880btg by
+  signature; canonical pivot `0x275C0 → 0x2915E`; 136/136 static verifications.
+- Full 47-key sweep on 880PLUS: `dev880plus/keymap/keymap-sheet.png`.
+
+### Hex editor changes
+- Three real menu keys: SETTINGS (OPTN), CATALOG (O — disabled), TOOLS (P).
+  TOOLS: Jump / Injection / Execute ROP; EXIT removed (HOME handles it).
+- DEL erases pending nibble and works in the `Where?` jump entry.
+- `RETURN: back` replaces `AC: back`; menu titles removed.
+- Approved icon/label: `AD 20 / B9 A7` 6×8 icon with no added border (the line
+  came from `prepare_mode_icon`'s stock decoration, disabled for CWII cwapps),
+  CW Text `Hex Editor` label with pair-specific gaps; sidecar `<source>.label.png`
+  support added to cwapplink.
+
+### Destructive hybrid removed
+The 880PLUS hybrid overlay (flat program at 0x6) clobbered firmware data: garbled
+icons and built-in modes stopped opening. It was removed from the repo (`adf5dae`)
+and must not be used. The cwapp path (app in free flash, firmware untouched) is
+the only correct approach; work is in progress to fix the full hex editor cwapp
+halting at `B $` instead of showing its UI.
+
+### Five parallel workstreams (in progress at this writing)
+1. CWII cwapp runtime/template fix for the `B $` halt (compiler build/cwlink/runtime).
+2. Independent read-only root-cause trace (breakpoint evidence).
+3. `#cwapp` directive change (after `#for 880`/`#for cwii`), drop `#cwapp_cwii`.
+4. 92B cwapp verification harness.
+5. 880PLUS cwapp verification harness.
+Parent handles integration, vendored sync, GUI rebuild and pushes.
