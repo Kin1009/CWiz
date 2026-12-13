@@ -1,0 +1,8 @@
+lang 0: LUT 0x284a, 634 strings
+lang 1: LUT 0x542e, 634 strings
+lang 2: LUT 0x42c, 634 strings
+lang 3: LUT 0xffff, 0 strings
+lang 4: LUT 0xf0, 0 strings
+lang 5: LUT 0x0, 0 strings
+lang 6: LUT 0x400, 0 strings
+lang 7: LUT 0x0, 0 strings
