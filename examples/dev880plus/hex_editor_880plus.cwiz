@@ -275,8 +275,8 @@ int isAC(int c) { return c == 29; }                // K_AC 0x1D
 int isEXE(int c) { return c == 15; }                // K_EXE
 int isDEL(int c) { return c == 37; }                // K_DEL
 int isOPTN(int c) { return c == 57; }
-int isCATALOG(int c) { return c == 26; }   // K_CATALOG (O key)
-int isTOOLS(int c) { return c == 18; }      // K_TOOLS (P key)               // K_SETTINGS 0x39 (OPTN)
+int isTOOLS(int c) { return c == 18; }      // K_TOOLS (P key)
+int isRETURN(int c) { return c == 15; }     // K_EXE               // K_SETTINGS 0x39 (OPTN)
 int isMENU(int c) { return c == 48; }               // K_HOME 0x30 (clean exit)
 // Scroll regenerates the four rows directly from the new base address. The
 // old version shuffled 12 line buffers with memcpy before formatting one new
@@ -430,38 +430,33 @@ void drawRow(int row) {
 // than shipping an untested stack pivot. Injection mode (option 4) still
 // performs real peek()/poke() byte writes, which is the useful primitive here.
 void optnMenu(int tab) {
-    // Opened by the calculator's three dedicated keys: SETTINGS, CATALOG, TOOLS.
+    // Opened by SETTINGS (OPTN) or TOOLS (P). CATALOG key is disabled.
+    // RETURN (EXE) is the back key.
     while (1) {
         clear();
         if (tab == 0) {
-            print_ram(0, 0, "SETTINGS");
-            if (holdNormal) { print_ram(0, 8, "1. Hold: ON"); }
-            else { print_ram(0, 8, "1. Hold: OFF"); }
-            print_ram(0, 16, "2. Reset pos");
-        }
-        else if (tab == 1) {
-            print_ram(0, 0, "CATALOG");
-            print_ram(0, 8, "(empty)");
+            if (holdNormal) { print_ram(0, 0, "1. Hold: ON"); }
+            else { print_ram(0, 0, "1. Hold: OFF"); }
+            print_ram(0, 8, "2. Reset pos");
         }
         else {
-            print_ram(0, 0, "TOOLS");
-            print_ram(0, 8, "1. Jump to ...");
-            if (injectMode) { print_ram(0, 16, "2. Normal mode"); }
-            else { print_ram(0, 16, "2. Injection mode"); }
-            print_ram(0, 24, "3. Execute ROP");
+            print_ram(0, 0, "1. Jump to ...");
+            if (injectMode) { print_ram(0, 8, "2. Normal mode"); }
+            else { print_ram(0, 8, "2. Injection mode"); }
+            print_ram(0, 16, "3. Execute ROP");
         }
-        print_ram(0, 40, "AC: back");
+        print_ram(0, 40, "RETURN: back");
         render();
         while (key() != -1) {}
         lastk = -1;
         k = -1;
-        while (!isAC(k) && k != K_1 && k != K_2 && k != K_3) {
+        while (!isRETURN(k) && k != K_1 && k != K_2 && k != K_3) {
             k = key();
             if (k == lastk) { k = -1; }
             else { lastk = k; }
             delay_ms(10);
         }
-        if (isAC(k)) { return; }
+        if (isRETURN(k)) { return; }
         if (tab == 0) {
             if (k == K_1) {
                 if (holdNormal) { holdNormal = 0; }
@@ -475,8 +470,6 @@ void optnMenu(int tab) {
             }
             continue;
         }
-        if (tab == 1) { continue; }   // CATALOG deliberately empty
-        // TOOLS
         if (k == K_3) {
             clear();
             print_ram(0, 0, "ROP: not on CWII");
@@ -507,7 +500,7 @@ void optnMenu(int tab) {
             if (k != lastk) {
                 lastk = k;
                 if (k != -1) {
-                    if (isAC(k)) { return; }
+                    if (isRETURN(k)) { return; }
                     else if (isDEL(k)) {
                         if (jcount > 0) {
                             jcount = jcount - 1;
@@ -635,7 +628,6 @@ void main() {
                     else if (isLeft(k)) { moveLeft(); }
                     else if (isRight(k)) { moveRight(); }
                     else if (isOPTN(k)) { optnMenu(0); fullFlag = 1; }
-                    else if (isCATALOG(k)) { optnMenu(1); fullFlag = 1; }
                     else if (isTOOLS(k)) { optnMenu(2); fullFlag = 1; }
                     else if (isAC(k)) { nibble = -1; }
                     else if (isDEL(k)) {
