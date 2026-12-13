@@ -18,7 +18,7 @@ from PIL import Image, ImageDraw, ImageFont
 out = Path(sys.argv[1])
 text = sys.argv[2] if len(sys.argv) > 2 else 'Hex Editor'
 track = sys.argv[4] if len(sys.argv) > 4 else ''
-font_path = Path(sys.argv[3]) if len(sys.argv) > 3 else Path(
+font_path = Path(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3] else Path(
     '/Volumes/Code/Wiz/compiler/fonts/cw-text.ttf')
 if not font_path.exists():
     font_path = Path('/Users/kin/Library/Fonts/cw-text.ttf')
