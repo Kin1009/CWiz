@@ -1,4 +1,5 @@
 #for 880
+#avoidmem 0x966C 0x96E9
 // ============================================================================
 // DEV fork — fx-92B Secondaire (CWII / hw_class_wiz_ii, ML620909 nX-U8/100).
 // Forked from /Volumes/Code/Wiz/examples/cwapplink/hex_editor_580_patch.cwiz.
@@ -104,6 +105,14 @@ int hexCharValue(char c) {
 // address. injCount: 0..3 = address digits, 4..5 = value digits, 4 = ready for
 // the next value (after a write or an address move).
 // ---------------------------------------------------------------------------
+// CWII injection bounds: 0x9000..0xFFFF (signed 16-bit: -28672..-1).
+int injClamp(int a) {
+    if (a > -1) { return -1; }
+    if (a < -28672) { return -28672; }
+    return a;
+}
+int injInRange(int a) { return a >= -28672 && a <= -1; }
+
 void injShowAddr() {
     addrToHex(injAddr ^ -32768, injAddrHex);
 }
@@ -121,14 +130,14 @@ void injParseAddr() {
         result = result * 16 + hexCharValue(injAddrHex[i]);
         i = i + 1;
     }
-    injAddr = result;
+    injAddr = injClamp(result);
 }
 void injParseValue() {
     injValue = hexCharValue(injValHex[0]) * 16 + hexCharValue(injValHex[1]);
 }
 void injEnter() {
     injectMode = 1;
-    injAddr = addrDecode(addr + selection);
+    injAddr = injClamp(addrDecode(addr + selection));
     injCount = 4;               // type value digits immediately; left/right changes address
     injShowAddr();
     injLoadValue();
@@ -139,7 +148,7 @@ void injStepForward() {
     injShowAddr();               // keep the Address line in sync with injAddr
 }
 void injStepBack() {
-    if (injAddr != 0) { injAddr = injAddr - 1; }
+    if (injAddr > -28672) { injAddr = injAddr - 1; }
     injShowAddr();
 }
 void injDigit(int d) {
@@ -164,7 +173,7 @@ void injDigit(int d) {
         injParseValue();
         injCount = injCount + 1;
         if (injCount >= 6) {
-            poke(injAddr, injValue);      // real byte write
+            if (injInRange(injAddr)) { poke(injAddr, injValue); }  // bounded write
             injStepForward();             // then auto-increment the address
             injLoadValue();               // show byte at the new address
             injCount = 4;                 // reset for the next value
