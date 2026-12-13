@@ -1,0 +1,24 @@
+// Minimal genuine #cwapp firmware app for the fx-880BTG PLUS (FY-523A).
+// Build with the FY-523A cwapplink builder (do NOT use a flat --target 880
+// image, which would replace the firmware and leave nothing to exit to):
+//   wizc --target cwapp_880plus --rom <880PLUS rom.bin> project.cwapplink \
+//        -o cwapp880plus.bin
+//
+// HOME (K_HOME, scan code 48 on the 880 family) calls exit(), which restores
+// the saved firmware stack/registers and pops PC back into the signature-
+// discovered cwmode dispatcher -> native menu loop.
+#for 880
+#cwapp 1 "APP"
+
+void main() {
+    clear();
+    print(0, 8, "880+ CWAPP");
+    print(0, 16, "HOME=EXIT");
+    render();
+    while (1) {
+        if (key() == 48) {
+            exit();
+        }
+        delay_ms(10);
+    }
+}

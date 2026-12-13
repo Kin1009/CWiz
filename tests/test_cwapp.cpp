@@ -9,10 +9,12 @@
 #include "build.hpp"
 #include "cwlink.hpp"
 #include "cwmode.hpp"
+#include "cwmode_880plus.hpp"
 #include "harness.hpp"
 #include "patch.hpp"
 #include "sha256.hpp"
 #include "targets.hpp"
+#include "ram_policy_880plus.hpp"
 
 using namespace wt;
 
@@ -385,6 +387,130 @@ void wt::run_cwapp_cwii() {
                 for (size_t i = 0; i + 4 <= lr.rom.size(); i++)
                     if (std::memcmp(lr.rom.data() + i, bl, 4) == 0) { launches_app = true; break; }
                 check("cwapp_cwii: cwmode dispatcher calls the app's _APP", launches_app);
+            }
+        }
+    }
+}
+
+// --- genuine #cwapp for the fx-880BTG PLUS (FY-523A, u16_mode=true) --------
+void wt::run_cwapp_880plus() {
+    using namespace wiz;
+    const Target& t = get_target("cwapp_880plus");
+    check("cwapp_880plus: target exists with ML620909 / nX-U16 core and rom_seg != 0",
+          t.name == "cwapp_880plus" && t.chip == "ML620909" && t.core == "nX-U16/100" &&
+              t.planes == 2 && t.rows == 64 && t.rom_seg != 0,
+          fmt("%s %s seg=%d rows=%d", t.chip.c_str(), t.core.c_str(), t.rom_seg, t.rows));
+    check("cwapp_880plus: globals/heap window is 0xA800..0xC9FF (below SB2)",
+          !t.alloc_windows.empty() && t.alloc_windows[0].first == 0xA800 &&
+              t.alloc_windows[0].second == 0xC9FF);
+    bool has_sb2 = false, has_sys = false, has_stack = false;
+    for (const auto& r : t.reserved_ram) {
+        if (r.first == 0xCA54 && r.second == 0xE253) has_sb2 = true;
+        if (r.first == 0x9000 && r.second == 0x91FF) has_sys = true;
+        if (r.first == 0x9800 && r.second == 0xA7FF) has_stack = true;
+    }
+    check("cwapp_880plus: SB2, app stack and firmware variable page are excluded",
+          has_sb2 && has_sys && has_stack);
+    check("cwapp_880plus: FY-523A RAM policy rejects SB2 and the firmware stack",
+          ram880plus::overlaps(0xCA54, 1) && ram880plus::overlaps(0xE254, 1) &&
+              !ram880plus::overlaps(0xA800, 0x100));
+    for (const char* alias : {"cwapp880plus", "880plusapp", "cwapp_880plus"}) {
+        auto c = canonical(alias);
+        check(fmt("cwapp_880plus: alias %s canonicalises", alias),
+              c && *c == "cwapp_880plus");
+    }
+    // Both CWII-family app targets select the `for 880` source section.
+    const std::string SRC =
+        "#for 880\n"
+        "#cwapp 1 \"APP\"\n"
+        "void main() { clear(); print(0,8,\"HI\"); render(); while(1){ if(key()==48) exit(); } }\n";
+    bool section_ok = true;
+    try {
+        std::string sel = select_sections(SRC, t);
+        section_ok = sel.find("void main()") != std::string::npos;
+    } catch (const std::exception&) { section_ok = false; }
+    check("cwapp_880plus: selects the 'for 880' section", section_ok);
+
+    const uint32_t ORG = 0x5C812;  // signature-discovered free flash on FY-523A
+    BuildResult br;
+    bool built = true;
+    try {
+        br = build_cwiz(SRC, "cwapp_880plus", "cwapp_880plus_test.cwiz", ORG);
+    } catch (const std::exception& e) {
+        built = false;
+        check(std::string("cwapp_880plus: build fails: ") + e.what(), false);
+    }
+    if (built) {
+        check("cwapp_880plus: app entry and return trampoline are in the 0x5xxxx window",
+              br.syms.count("_APP") && br.syms.at("_APP") > (int)ORG &&
+                  br.syms.count("__cwapp_return") && br.syms.at("__cwapp_return") > (int)ORG,
+              br.syms.count("_APP") ? fmt("entry %X", br.syms.at("_APP")) : "no _APP");
+        const int ret = br.syms.at("__cwapp_return");
+        const uint8_t* p = br.rom.data() + ret;
+        check("cwapp_880plus: trampoline restores the 0x9200/0x9201 save pointer",
+              p[0] == 0x10 && p[1] == 0x90 && p[2] == 0x00 && p[3] == 0x92 &&
+                  p[4] == 0x10 && p[5] == 0x91 && p[6] == 0x01 && p[7] == 0x92);
+        check("cwapp_880plus: exit returns with POP PC, no 580 menu call or D111/D113 poke",
+              br.full_asm.find("pop pc") != std::string::npos &&
+                  br.full_asm.find("2AD4C") == std::string::npos &&
+                  br.full_asm.find("D111") == std::string::npos &&
+                  br.full_asm.find("D113") == std::string::npos);
+        check("cwapp_880plus: FY-523A MENU scan is ki=7/ko=1 (HOME), not 92B's ki=3",
+              br.full_asm.find("MOV R2, #01H") != std::string::npos &&
+                  br.full_asm.find("MOV R3, #40H") != std::string::npos);
+    }
+
+    // Full link path when a real FY-523A ROM is available.  Optional so the
+    // unit suite runs without /Applications.
+    const char* env_rom = std::getenv("WIZ_880PLUS_ROM");
+    std::string rom_path = env_rom ? env_rom
+        : "/Applications/CasioEmuMsvc.app/Contents/MacOS/models/fx-880BTG PLUS/rom.bin";
+    bool ok = false;
+    std::vector<uint8_t> base = read_binary_file(rom_path, &ok);
+    if (ok && base.size() >= 0x60000) {
+        namespace fs = std::filesystem;
+        const cwmode880plus::Analysis a = cwmode880plus::analyze(base);
+        check("cwapp_880plus: FY-523A signatures discovered from the stock ROM", a.ok, a.error);
+        if (a.ok) {
+            check("cwapp_880plus: discovered addresses match the verified FY-523A map",
+                  a.mode_num_addr == 0x230C && a.sys_mode_table == 0x655E &&
+                      a.sys_str_table == 0x6938 && a.menu_hook == 0xEBF8 &&
+                      a.main_hook == 0x3D8FC && a.comp_func == 0x4B338 &&
+                      a.mode_hook_1 == 0x49E92 && a.mode_hook_2 == 0x4A10A &&
+                      a.code_end == 0x5C812,
+                  fmt("count %X table %X str %X menu %X main %X end %X", a.mode_num_addr,
+                      a.sys_mode_table, a.sys_str_table, a.menu_hook, a.main_hook, a.code_end));
+            fs::path dir = fs::temp_directory_path() / "wiz_cwapp_880plus_test";
+            fs::create_directories(dir);
+            const std::string src_path = (dir / "app.cwiz").string();
+            const std::string project_path = (dir / "project.cwapplink").string();
+            write_text_file(src_path, SRC);
+            write_text_file(project_path, "#nosharedruntime\napp.cwiz\n");
+            const CwappLinkResult lr = build_cwapplink(project_path, base, false);
+            check("cwapp_880plus: .cwapplink builds an FY-523A ROM without --force", lr.ok,
+                  lr.error);
+            if (lr.ok) {
+                check("cwapp_880plus: linked image is a complete 512 KiB ROM",
+                      lr.rom.size() == base.size() && lr.apps.size() == 1);
+                check("cwapp_880plus: firmware mode count incremented",
+                      lr.rom[a.mode_num_addr] == (uint8_t)(a.canon.mode_count + 1));
+                const uint32_t entry = lr.apps[0].entry;
+                const uint8_t bl[4] = {0x01, 0xF5, (uint8_t)(entry & 0xFF),
+                                       (uint8_t)((entry >> 8) & 0xFF)};
+                bool launches_app = false;
+                for (size_t i = 0; i + 4 <= lr.rom.size(); i++)
+                    if (std::memcmp(lr.rom.data() + i, bl, 4) == 0) { launches_app = true; break; }
+                check("cwapp_880plus: generated dispatcher calls the app's _APP", launches_app);
+                const CwappLinkResult lr2 = build_cwapplink(project_path, base, false);
+                check("cwapp_880plus: build is deterministic",
+                      lr2.ok && sha256_hex(lr.rom) == sha256_hex(lr2.rom));
+                // Bytes planted only for signature discovery must not leak into
+                // the final ROM outside the patcher's own changes.
+                check("cwapp_880plus: planted signature bytes are restored",
+                      lr.rom[0xEC86] == base[0xEC86] && lr.rom[0xEC87] == base[0xEC87] &&
+                          lr.rom[0x49E80] == base[0x49E80]);
+                check("cwapp_880plus: base ROM is not modified in memory",
+                      base[a.mode_num_addr] == a.canon.mode_count);
             }
         }
     }

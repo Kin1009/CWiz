@@ -1,0 +1,6 @@
+# fx-880BTG PLUS / FY-523A cwapp project - one genuine #cwapp firmware app.
+# Build: wizc --target cwapp_880plus --rom <880PLUS rom.bin> project.cwapplink \
+#             -o cwapp880plus.bin
+# All patch addresses are discovered from the supplied FY-523A ROM.
+#nosharedruntime
+menu_exit.cwiz

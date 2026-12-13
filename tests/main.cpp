@@ -49,6 +49,7 @@ int main(int argc, char** argv) {
     run_guarded("test_v03b", wt::run_v03b);
     run_guarded("test_cwapp", wt::run_cwapp);
     run_guarded("test_cwapp_cwii", wt::run_cwapp_cwii);
+    run_guarded("test_cwapp_880plus", wt::run_cwapp_880plus);
     run_guarded("test_cwicon", wt::run_cwicon);
     run_guarded("test_preserve", wt::run_preserve);
     run_guarded("test_cwiz", wt::run_cwiz);

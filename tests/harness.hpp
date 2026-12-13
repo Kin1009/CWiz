@@ -200,6 +200,7 @@ void run_cwiz();
 void run_cpre();
 void run_cwapp();
 void run_cwapp_cwii();
+void run_cwapp_880plus();
 void run_cwicon();
 void run_preserve();
 void run_lint();

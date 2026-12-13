@@ -5,6 +5,7 @@
 #include <unordered_map>
 
 #include "ram_policy.hpp"
+#include "ram_policy_880plus.hpp"
 
 namespace wiz {
 
@@ -56,6 +57,26 @@ const Target TARGET_CWAPP_CWII{
     0xA800, 0xCA00, 2, 5, 64, "nX-U8/100", 0,
     ram92b::target_reserved_ram(),
     {{0xA800, 0xC9FF}}};
+// cwapp_880plus: genuine #cwapp firmware app for the fx-880BTG PLUS (FY-523A).
+//
+// ROM 0x80000 (512 KiB); only the 0x60000 code window is patched.  The core
+// string is nX-U16/100 because config.json has `u16_mode: true` (the 92B has
+// false), and the emulator selects CM_NX_U16 for hardware_id 5 regardless of
+// that flag.  The assembler emits the same bytes for the shared instruction
+// subset, but the declaration must match the hardware.
+//
+// RAM (ram_policy_880plus.hpp, derived from FY-523A ROM/live evidence):
+//   0x9000..0x91FF firmware vars (mode id 91A1, read at 0x3D87A/0x3D88A)
+//   0x9200..0x97FF app save area, 0x9800..0xA7FF app stack (top A7FE)
+//   0xA800..0xC9FF globals + heap, 0xCA54..0xE253 SB2, 0xE254+ firmware stack
+//   SFRs F000..F04F / F220..F224, SB1 F800..FFFF, plus immutable singletons.
+// rom_seg 5 because installed code lives in physical 0x5C812+ (DSRI #5) and
+// because rom_seg != 0 is the compiler's gate for exit()/preserve().
+const Target TARGET_CWAPP_880PLUS{
+    "cwapp_880plus", "ML620909", "template_cwapp_880plus.asm", 0x9000, 0x9000,
+    0xA800, 0xCA00, 2, 5, 64, "nX-U16/100", 0,
+    ram880plus::target_reserved_ram(),
+    {{0xA800, 0xC9FF}}};
 // cwapp RAM exclusion map (inclusive).  The eight forbidden ranges and the three
 // immutable single addresses come from the fx-580VN X firmware/OS contract; the
 // two guide-unmapped spans are excluded conservatively (peek/poke there faults).
@@ -99,7 +120,7 @@ const std::string DEFAULT_TARGET = [] {
 }();
 
 static const char* const MODELS =
-    "580, 880, cwapp, cwapp_cwii, cwreloc, cwreloc1, cy23d, fwnx";
+    "580, 880, cwapp, cwapp_cwii, cwapp_880plus, cwreloc, cwreloc1, cy23d, fwnx";
 
 std::optional<std::string> canonical(const std::string& name) {
     std::string key;
@@ -111,6 +132,8 @@ std::optional<std::string> canonical(const std::string& name) {
         {"580", "cw"}, {"cw", "cw"}, {"880", "cwii"}, {"cwii", "cwii"}, {"cwapp", "cwapp"},
         {"cwappcwii", "cwapp_cwii"}, {"cwapp880", "cwapp_cwii"}, {"880app", "cwapp_cwii"},
         {"cwapp_cwii", "cwapp_cwii"},
+        {"cwapp880plus", "cwapp_880plus"}, {"880plusapp", "cwapp_880plus"},
+        {"cwapp880plusapp", "cwapp_880plus"}, {"cwapp_880plus", "cwapp_880plus"},
         {"cwreloc", "cwreloc"}, {"cwreloc1", "cwreloc1"}, {"cy23d", "cy23d"},
         {"cy23dcwapp", "cy23d"}, {"fwnx", "fwnx"}, {"fw", "fwnx"}};
     auto it = ALIASES.find(key);
@@ -128,6 +151,7 @@ const Target& get_target(const std::string& t) {
     if (*name == "cwii") return TARGET_CWII;
     if (*name == "cwapp") return TARGET_CWAPP;
     if (*name == "cwapp_cwii") return TARGET_CWAPP_CWII;
+    if (*name == "cwapp_880plus") return TARGET_CWAPP_880PLUS;
     if (*name == "fwnx" || *name == "fw") return TARGET_FW;
     throw std::runtime_error(fmt("unknown target '%s' (use %s)", t.c_str(), MODELS));
 }
@@ -294,7 +318,10 @@ std::string select_sections(const std::string& src, const Target& target) {
     // Relocation targets emit the same origin-0 image as `cw`; their source
     // sections are therefore `for cw`. Derive that instead of hardcoding a
     // per-ROM address or requiring duplicate `#for` sections.
-    const bool cwii_app = target.name == "cwapp_cwii";
+    // Both genuine CWII-family app targets compile the `for 880` section:
+    // the 92B (nX-U8) and the fx-880BTG PLUS (FY-523A, nX-U16 core flag).
+    const bool cwii_app = target.name == "cwapp_cwii" ||
+                          target.name == "cwapp_880plus";
     const std::string section_name =
         (target.name == "cwreloc" || target.name == "cwreloc1") ? std::string("cw")
         : cwii_app                                               ? std::string("cwii")
