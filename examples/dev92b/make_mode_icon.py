@@ -59,16 +59,16 @@ if mode == 'hex':
     draw_row('20', 1, start=3)   # unselected byte of the first row
 
     # inverse box: 1px clear margin on every side of AD, entirely inside icon
-    ax0, ax1 = x0 - 1, x0 + 2 * cell_w
+    ax0, ax1 = x0 - 1, x0 + 2 * cell_w - 1
     ay0, ay1 = 0, 7
     for y in range(ay0, ay1 + 1):
         for x in range(max(0, ax0), min(W, ax1 + 1)):
             px[x, y] = BLACK
-    # AD drawn one row lower, using all 7 ink rows; the blank row at y=8
-    # separates the inverse box from the B9 row below.
+    # AD drawn one row lower, 6 font rows: 1px clear margin above and below
+    # inside the box, and the blank row at y=8 separates the box from B9.
     for i, ch in enumerate('AD'):
         g = glyph(ch)
-        for row in range(7):
+        for row in range(6):
             for col in range(6):
                 if g[row] & (0x80 >> col):
                     px[x0 + i * cell_w + col, 1 + row] = WHITE
