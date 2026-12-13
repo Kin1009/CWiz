@@ -314,6 +314,18 @@ void wt::run_cwapp_cwii() {
         if (r.first == 0x9000 && r.second == 0x91FF) has_sys = true;
     }
     check("cwapp_cwii: SB2 and the firmware variable page are excluded", has_sb2 && has_sys);
+    // __rpeek must treat the app's 0xA800..0xC9FF globals as RAM, not ROM,
+    // otherwise text() loops forever on a RAM char buffer instead of drawing.
+    {
+        const std::string rt = runtime_for(t, false, false, RuntimePart::Full);
+        check("cwapp_cwii: __rpeek RAM threshold covers 0xA800 globals",
+              rt.find("CMP R1, #090H") != std::string::npos &&
+                  rt.find("CMP R1, #0D0H") == std::string::npos);
+        const std::string rt580 = runtime_for(get_target("cwapp"), false, false,
+                                              RuntimePart::Full);
+        check("cwapp: __rpeek keeps the 580's 0xD000 threshold",
+              rt580.find("CMP R1, #0D0H") != std::string::npos);
+    }
     for (const char* alias : {"cwapp880", "cwappcwii", "880app", "cwapp_cwii"}) {
         auto c = canonical(alias);
         check(fmt("cwapp_cwii: target alias %s still canonicalises", alias),
@@ -411,6 +423,12 @@ void wt::run_cwapp_880plus() {
     }
     check("cwapp_880plus: SB2, app stack and firmware variable page are excluded",
           has_sb2 && has_sys && has_stack);
+    {
+        const std::string rt = runtime_for(t, false, false, RuntimePart::Full);
+        check("cwapp_880plus: __rpeek RAM threshold covers 0xA800 globals",
+              rt.find("CMP R1, #090H") != std::string::npos &&
+                  rt.find("CMP R1, #0D0H") == std::string::npos);
+    }
     check("cwapp_880plus: FY-523A RAM policy rejects SB2 and the firmware stack",
           ram880plus::overlaps(0xCA54, 1) && ram880plus::overlaps(0xE254, 1) &&
               !ram880plus::overlaps(0xA800, 0x100));
