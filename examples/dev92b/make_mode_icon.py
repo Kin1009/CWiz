@@ -40,25 +40,38 @@ def draw_char(ch, x, y, color):
 
 
 if mode == 'hex':
-    rows = ['AD 20', 'B9 A7']
     cell_w = 6
-    total = len(rows[0]) * cell_w
+    total = len('AD 20') * cell_w
     x0 = (W - total) // 2
-    # two 8px rows fill the 16px icon exactly
-    for r, text in enumerate(rows):
-        y0 = r * 8
+
+    def draw_row(text, y, start=0, maxrows=8):
         for i, ch in enumerate(text):
-            draw_char(ch, x0 + i * cell_w, y0, BLACK)
-    # inverse rectangle tightly around the "AD" cells: no overflow, and it
-    # does not extend into the B9 row below (AD ink ends at row 6, row 7 blank)
-    ax0, ax1 = x0, x0 + 2 * cell_w - 1
+            g = glyph(ch)
+            for row in range(min(maxrows, 8)):
+                for col in range(6):
+                    if g[row] & (0x80 >> col):
+                        xx, yy = x0 + (start + i) * cell_w + col, y + row
+                        if 0 <= xx < W and 0 <= yy < H:
+                            px[xx, yy] = BLACK
+
+    # second row starts at y=9 so there is a blank row (y=8) below the box
+    draw_row('B9 A7', 9)
+    draw_row('20', 1, start=3)   # unselected byte of the first row
+
+    # inverse box: 1px clear margin on every side of AD, entirely inside icon
+    ax0, ax1 = x0 - 1, x0 + 2 * cell_w
     ay0, ay1 = 0, 7
     for y in range(ay0, ay1 + 1):
-        for x in range(ax0, ax1 + 1):
+        for x in range(max(0, ax0), min(W, ax1 + 1)):
             px[x, y] = BLACK
-    # redraw "AD" in white inside the inverse block
+    # AD drawn one row lower, using all 7 ink rows; the blank row at y=8
+    # separates the inverse box from the B9 row below.
     for i, ch in enumerate('AD'):
-        draw_char(ch, x0 + i * cell_w, 0, WHITE)
+        g = glyph(ch)
+        for row in range(7):
+            for col in range(6):
+                if g[row] & (0x80 >> col):
+                    px[x0 + i * cell_w + col, 1 + row] = WHITE
 else:
     def rect(x0, y0, x1, y1, color):
         for x in range(x0, x1 + 1):
