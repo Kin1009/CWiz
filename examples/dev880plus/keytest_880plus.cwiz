@@ -1,0 +1,57 @@
+// KeyTest — port for fx-880BTG PLUS (CWII / FY-523A).
+//
+// Forked from /Volumes/Code/Wiz/examples/cwapplink/keytest_exitfix.cwiz.
+// The CY-23D original is a #cwapp (fx-580VN X / CY-23D, U16) firmware patch:
+// it restores firmware menu bytes at D0CE/D0D3/D121 and exits with exit().
+// None of that applies to the CWII plain-program target. This build is a
+// flat #for 880 image: it shows the RAW key() scan code in hex (no key text
+// labels), and makes a clean exit by returning from main() on HOME (48).
+//
+// A plain flat image has NO firmware to return to (it replaces the whole ROM).
+// To exit to the fx-92B native MENU, build the hybrid image documented in
+// /Volumes/Code/Wiz/docs/DEV92B_EXIT_TO_MENU.md: cwmode adds this program as a
+// mode and the __wiz_halt self-branch is patched to B 0x34AF2 (the firmware
+// dispatcher resume). No "Bye" frame is drawn; returning from main is enough.
+//
+// Build:  wizc --target 880 -o keytest_92b_dev.bin keytest_92b_dev.cwiz
+#for 880
+
+int k;
+char buf[6];
+int i;
+int n;
+/* CWII reserves VRAM row 0 for the firmware status icons; app text must
+ * start one 8px row lower or the top line is cropped. */
+int ROW0 = 8;
+
+int print_ram(int x, int y, char *s) {
+    // Plain (non-firmware-patch) CWII build: string literals are in the same
+    // segment as the code, so print() is the correct bank-safe renderer.
+    print(x, y + ROW0, s);
+    return x;
+}
+
+void main() {
+    while (1) {
+        k = key();
+        // HOME is scan code 48 (0x30) on the 880 / CWII key map (K_HOME).
+        // Return from main: with the hybrid firmware-patched image the halt
+        // trampoline resumes the firmware menu; no "Bye" text is drawn.
+        if (k == 48) {
+            return;
+        }
+        if (k != -1) {
+            for (i = 3; i >= 0; i = i - 1) {
+                n = (k >> (i * 4)) & 15;
+                buf[3 - i] = (char)(n < 10 ? 48 + n : 65 + n - 10);
+            }
+            buf[4] = 32;
+            buf[5] = 0;
+            clear();
+            print_ram(0, 0, "KEY:");
+            print_ram(30, 0, buf);
+            render();
+        }
+        delay_ms(10);
+    }
+}

@@ -41,6 +41,7 @@ int holdCount = 0;
 int holdDelay = 20;
 int holdRate = 5;
 int holdNormal = 1;
+int menuTab = 0;   // 0 SETTINGS, 1 CATALOG, 2 TOOLS
 char jumpbuf[5];
 int jumpto;
 int jcount;
@@ -428,41 +429,81 @@ void drawRow(int row) {
 // than shipping an untested stack pivot. Injection mode (option 4) still
 // performs real peek()/poke() byte writes, which is the useful primitive here.
 void optnMenu() {
-    jagain = 1;
-    while (jagain) {
-        jagain = 0;
+    // Three tabs, switched with Left/Right, like the calculator's own menus.
+    while (1) {
         clear();
-        print_ram(0, 0, "1. Jump to ...");
-        print_ram(0, 8, "2. Exit");
-        print_ram(0, 16, "3. ROP: n/a CWII");
-        if (injectMode) { print_ram(0, 24, "4. Normal mode"); }
-        else { print_ram(0, 24, "4. Injection mode"); }
-        if (holdNormal) { print_ram(0, 32, "5. Hold: ON"); }
-        else { print_ram(0, 32, "5. Hold: OFF"); }
-        print_ram(0, 40, "AC: back");
+        print_ram(0, 0, menuTab == 0 ? "SETTINGS" : (menuTab == 1 ? "CATALOG" : "TOOLS"));
+        if (menuTab == 0) {
+            if (holdNormal) { print_ram(0, 8, "1. Hold: ON"); }
+            else { print_ram(0, 8, "1. Hold: OFF"); }
+            print_ram(0, 16, "2. Reset pos");
+        }
+        else if (menuTab == 1) {
+            print_ram(0, 8, "(empty)");
+        }
+        else {
+            print_ram(0, 8, "1. Jump to ...");
+            if (injectMode) { print_ram(0, 16, "2. Normal mode"); }
+            else { print_ram(0, 16, "2. Injection mode"); }
+            print_ram(0, 24, "3. Execute ROP");
+            print_ram(0, 32, "4. Exit");
+        }
+        print_ram(0, 40, "< > tabs  AC:back");
         render();
         while (key() != -1) {}
         lastk = -1;
         k = -1;
-        while (!isAC(k) && k != K_1 && k != K_2 && k != K_4 && k != K_5) {
+        while (!isAC(k) && k != K_1 && k != K_2 && k != K_3 && k != K_4 &&
+               !isLeft(k) && !isRight(k)) {
             k = key();
             if (k == lastk) { k = -1; }
             else { lastk = k; }
             delay_ms(10);
         }
         if (isAC(k)) { return; }
-        if (k == K_2) { exitFlag = 1; return; } // clean exit from main()
-        // K_3 is deliberately ignored: the CY-23D ROP pivot is U16-only.
-        if (k == K_4) {
+        if (isLeft(k)) {
+            menuTab = menuTab - 1;
+            if (menuTab < 0) { menuTab = 2; }
+            continue;
+        }
+        if (isRight(k)) {
+            menuTab = menuTab + 1;
+            if (menuTab > 2) { menuTab = 0; }
+            continue;
+        }
+        if (menuTab == 0) {
+            if (k == K_1) {
+                if (holdNormal) { holdNormal = 0; }
+                else { holdNormal = 1; }
+                return;
+            }
+            if (k == K_2) {
+                selection = 0;
+                nibble = -1;
+                return;
+            }
+            continue;
+        }
+        if (menuTab == 1) { continue; }   // CATALOG deliberately empty
+        // TOOLS
+        if (k == K_4) {                   // Exit (from the 92B editor menu)
+            exitFlag = 1;
+            return;
+        }
+        if (k == K_3) {
+            clear();
+            print_ram(0, 0, "ROP: not on CWII");
+            render();
+            while (key() == -1) {}
+            while (key() != -1) {}
+            continue;
+        }
+        if (k == K_2) {
             if (injectMode) { injectMode = 0; }
             else { injEnter(); }
-            return;                       // main redraws the new mode cleanly
+            return;
         }
-        if (k == K_5) {                   // toggle normal-mode hold-repeat
-            if (holdNormal) { holdNormal = 0; }
-            else { holdNormal = 1; }
-            return;                       // menu redraws next entry
-        }
+        // K_1 -> Jump to ...
         while (key() != -1) {}
         lastk = -1;
         jumpto = 0;
@@ -488,6 +529,7 @@ void optnMenu() {
                             jumpto = parseJumpDigits(jcount);
                             clear_rect(18, 8 + ROW0, 60, 8);
                             print_ram(18, 8, jumpbuf);
+                            render();
                         }
                     }
                     else {
@@ -513,18 +555,17 @@ void optnMenu() {
             print_ram(0, 16, "0000 - FFC8");
             render();
             delay_ms(500);
-            jagain = 1;
+            continue;
         }
+        int target = jumpto;
+        selection = target & 7;
+        addr = (target - selection) ^ -32768;
+        nibble = -1;
+        updateAllLines(addr);
+        lastk = -1;
+        return;
     }
-    int target = jumpto;
-    selection = target & 7;
-    addr = (target - selection) ^ -32768;
-    nibble = -1;
-    updateAllLines(addr);
-    lastk = -1;
 }
-// Injection-mode key dispatch. State changes only; main() does one clean
-// clear + drawCurrentScreen() + render via fullFlag.
 void injectKey(int k) {
     if (isOPTN(k)) { optnMenu(); }
     else if (isAC(k)) { injectMode = 0; }   // AC returns to the normal editor
@@ -608,6 +649,14 @@ void main() {
                     else if (isRight(k)) { moveRight(); }
                     else if (isOPTN(k)) { optnMenu(); fullFlag = 1; }
                     else if (isAC(k)) { nibble = -1; }
+                    else if (isDEL(k)) {
+                        // erase the pending hex nibble / last typed digit
+                        if (nibble >= 0) {
+                            nibble = -1;
+                            drawStatus();
+                            render();
+                        }
+                    }
                     else {
                         v = keyToHex(k);
                         if (v >= 0) { writeNibble(v); }
