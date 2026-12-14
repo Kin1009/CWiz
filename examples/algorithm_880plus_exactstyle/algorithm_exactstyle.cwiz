@@ -1,0 +1,371 @@
+// algorithm_exactstyle.cwiz - fx-92B Algorithm as a genuine fx-880BTG PLUS
+// cwapp, with the original screens reproduced glyph-for-glyph.
+//
+// This is a behavioural implementation, not an instruction-for-instruction
+// port: FY-523A has no top-level Algorithm mode entry (documented blocker),
+// so the small prompt / TOOLS / argument / editor / turtle loop is written
+// here.  Every visual element uses the original 10x13 UN_00 glyph bits taken
+// from the FY-523A ROM itself (exactfont.cwiz) and the original English
+// strings from the fx-92B string table (strings.cwiz).  The menu icon is
+// byte-identical to the source.
+
+#for 880
+#cwapp 14 "Algorithm" algo_icon.png
+
+#include "algo_mem_880plus.cwiz"
+#include "algo_program_880plus.cwiz"
+#include "exactui.cwiz"
+#include "strings.cwiz"
+
+#define K_AC_MATRIX 29
+
+#define VIEW_PROMPT 0
+#define VIEW_TOOLS  1
+#define VIEW_ARG    2
+#define VIEW_EDITOR 3
+#define VIEW_RUN    4
+
+#define CMD_MOVE 1
+#define CMD_TURN 2
+#define CMD_DIR  3
+#define CMD_GOTO 4
+
+int view;
+int cursor;
+int guard;
+int prev_key;
+int sel;             // selected TOOLS row (0..3)
+int edit_cmd;
+int edit_a1;
+int edit_a2;
+int edit_neg;
+int edit_stage;      // 0 = value, 1 = second value for Go to
+int edit_state;      // 0 empty, 1 digits typed, 2 confirm highlighted
+int is_edit;
+int edit_index;
+int tx;
+int ty;
+int th;              // heading in degrees
+int rsteps;
+
+int digit_key(int k) {
+    if (k == K_0) { return 0; }
+    if (k == K_1) { return 1; }
+    if (k == K_2) { return 2; }
+    if (k == K_3) { return 3; }
+    if (k == K_4) { return 4; }
+    if (k == K_5) { return 5; }
+    if (k == K_6) { return 6; }
+    if (k == K_7) { return 7; }
+    if (k == K_8) { return 8; }
+    if (k == K_9) { return 9; }
+    return -1;
+}
+
+// Keep the 23-byte firmware status row from being overwritten by the key
+// helper's modifier flags; the original screenshots show the idle icon set.
+void mask_status(void) {
+    int a = 0xF800;
+    while (a <= 0xF816) {
+        setStatus(a, LOW);
+        a = a + 1;
+    }
+    renderStatus();
+}
+
+// ---------- exact original screens ----------
+
+void draw_prompt(void) {
+    clear();
+    bigtext(1, 2, s_press_tools);
+    bigtext(1, 18, s_to_create);
+    bigtext(1, 34, s_an_algorithm);
+    render();
+}
+
+void draw_tools(void) {
+    int x;
+    clear();
+    bigtext(1, 2, s_move);
+    x = bigtext(1, 18, s_turn_sp);
+    bigchar(x + 1, 18, 0xEA);          // original "Turn " + 0xEA arrow
+    bigtext(1, 34, s_direction);
+    bigtext(1, 50, s_goto_xy);
+    select_row(2 + sel * 16);
+    render();
+}
+
+void draw_arg(void) {
+    int y;
+    int x;
+    clear();
+    if (edit_cmd == CMD_MOVE) {
+        bigtext(1, 2, s_move);
+    } else if (edit_cmd == CMD_TURN) {
+        x = bigtext(1, 2, s_turn_sp);
+        bigchar(x + 1, 2, 0xEA);
+    } else if (edit_cmd == CMD_DIR) {
+        bigtext(1, 2, s_direction);
+    } else {
+        bigtext(1, 2, s_goto_xy);
+    }
+    y = 18;
+    x = bigtext(1, y, s_equal);
+    if (edit_stage == 1) { x = bignum(x, y, edit_a2); }
+    else { x = bignum(x, y, edit_a1); }
+    if (edit_state == 1) { bigchar(x, y, 0x7C); }   // cursor
+    if (edit_state == 0) { select_row(y); }         // empty input inverted
+    if (edit_cmd == CMD_MOVE || edit_cmd == CMD_GOTO) {
+        bigtext(1, 34, s_pixels);
+    } else {
+        bigtext(1, 34, s_degrees);
+    }
+    bigpointer(1, 50);
+    bigtext(12, 50, s_confirm);
+    if (edit_state == 2) { select_row(50); }
+    render();
+}
+
+// "Move 5 pixels" / "Turn 90 degrees" exactly as the original editor prints.
+void draw_command(int x, int y, int cmd, int a1, int a2) {
+    int nx;
+    if (cmd == CMD_MOVE) {
+        nx = bigtext(x, y, s_move_sp);
+        nx = bignum(nx, y, a1);
+        bigtext(nx + 11, y, s_pixels);
+    } else if (cmd == CMD_TURN) {
+        nx = bigtext(x, y, s_turn_sp);
+        nx = bignum(nx, y, a1);
+        bigtext(nx + 11, y, s_degrees);
+    } else if (cmd == CMD_DIR) {
+        nx = bigtext(x, y, s_direction_sp);
+        bignum(nx, y, a1);
+    } else {
+        nx = bigtext(x, y, s_goto);
+        nx = bignum(nx, y, a1);
+        bigchar(nx + 2, y, 0x3B);
+        bignum(nx + 13, y, a2);
+    }
+}
+
+void draw_editor(void) {
+    int n = prog_count();
+    int i;
+    int y;
+    clear();
+    for (i = 0; i < n && i < 4; i = i + 1) {
+        y = 2 + i * 16;
+        draw_command(1, y, prog_cmd(i), prog_arg1(i), prog_arg2(i));
+    }
+    if (n > 0 && n < 4) { hline(1, 183, 2 + n * 16 - 1, 1); }
+    if (cursor <= 3) { select_row(2 + cursor * 16); }
+    render();
+}
+
+// Turtle path drawn straight into SB2: eight compass directions, one pixel
+// per step, matching the chunky tracing of the original canvas.
+void turtle_step(int n) {
+    int i;
+    int d = th / 45;
+    int dx;
+    int dy;
+    while (d < 0) { d = d + 8; }
+    d = d % 8;
+    dx = 0;
+    dy = 0;
+    if (d == 0) { dx = 1; }
+    if (d == 1) { dx = 1; dy = -1; }
+    if (d == 2) { dy = -1; }
+    if (d == 3) { dx = -1; dy = -1; }
+    if (d == 4) { dx = -1; }
+    if (d == 5) { dx = -1; dy = 1; }
+    if (d == 6) { dy = 1; }
+    if (d == 7) { dx = 1; dy = 1; }
+    for (i = 0; i < n; i = i + 1) {
+        tx = tx + dx;
+        ty = ty + dy;
+        if (tx < 0 || tx > 191 || ty < 0 || ty > 63) { return; }
+        pixel(tx, ty, 1);
+        rsteps = rsteps + 1;
+    }
+}
+
+void turtle_goto(int gx, int gy) {
+    int sx = tx;
+    int sy = ty;
+    int dx;
+    int dy;
+    int steps;
+    int i;
+    if (gx < 0) { gx = 0; }
+    if (gx > 191) { gx = 191; }
+    if (gy < 0) { gy = 0; }
+    if (gy > 63) { gy = 63; }
+    dx = gx - sx;
+    dy = gy - sy;
+    steps = dx;
+    if (dy < 0) { dy = 0 - dy; }
+    if (dy > steps) { steps = dy; }
+    for (i = 0; i <= steps; i = i + 1) {
+        tx = sx + (dx * i) / (steps + 1);
+        ty = sy + (dy * i) / (steps + 1);
+        pixel(tx, ty, 1);
+    }
+}
+
+void draw_run(void) {
+    int i;
+    int n = prog_count();
+    clear();
+    tx = 96;
+    ty = 32;
+    th = 0;
+    rsteps = 0;
+    for (i = 0; i < n; i = i + 1) {
+        int c = prog_cmd(i);
+        int a1 = prog_arg1(i);
+        int a2 = prog_arg2(i);
+        if (c == CMD_MOVE) { turtle_step(a1); }
+        else if (c == CMD_TURN) { th = th + a1; }
+        else if (c == CMD_DIR) { th = a1; }
+        else if (c == CMD_GOTO) { turtle_goto(a1, a2); }
+    }
+    render();
+}
+
+// ---------- state machine ----------
+
+void start_edit(int cmd) {
+    int n = prog_count();
+    edit_cmd = cmd;
+    edit_a1 = 0;
+    edit_a2 = 0;
+    edit_neg = 0;
+    edit_stage = 0;
+    edit_state = 0;
+    edit_index = cursor;
+    is_edit = (cursor < n) ? 1 : 0;
+    view = VIEW_ARG;
+}
+
+void commit_arg(void) {
+    int a1 = edit_a1;
+    int a2 = edit_a2;
+    if (edit_neg == 1) {
+        if (edit_stage == 1) { a2 = 0 - a2; }
+        else { a1 = 0 - a1; }
+    }
+    if (is_edit == 1) {
+        prog_replace(edit_index, edit_cmd, a1, a2);
+    } else {
+        if (prog_insert(cursor, edit_cmd, a1, a2) == 1) { cursor = cursor + 1; }
+    }
+    if (cursor > 3) { cursor = 3; }
+    view = VIEW_EDITOR;
+}
+
+void handle_key(int k) {
+    int d;
+    if (k == K_HOME) { exit(); }
+    if (guard == 1) { guard = 0; return; }
+    if (k == K_SHIFT) { return; }
+
+    if (view == VIEW_PROMPT) {
+        if (k == K_TOOLS || k == K_EXE) { view = VIEW_TOOLS; sel = 0; }
+        return;
+    }
+
+    if (view == VIEW_TOOLS) {
+        if (k == K_UP) { if (sel > 0) { sel = sel - 1; } return; }
+        if (k == K_DOWN) { if (sel < 3) { sel = sel + 1; } return; }
+        d = digit_key(k);
+        if (d >= 1 && d <= 4) { start_edit(d); return; }
+        if (k == K_EXE || k == K_OK || k == K_TOOLS) { start_edit(sel + 1); return; }
+        if (k == K_LEFT || k == K_BACK) { view = VIEW_PROMPT; return; }
+        return;
+    }
+
+    if (view == VIEW_ARG) {
+        if (k == K_AC_MATRIX) { view = VIEW_EDITOR; return; }
+        if (k == K_DEL) {
+            if (edit_stage == 1) { edit_a2 = edit_a2 / 10; }
+            else { edit_a1 = edit_a1 / 10; }
+            if (edit_a1 == 0 && edit_a2 == 0) { edit_state = 0; }
+            return;
+        }
+        if (k == K_NEG) { edit_neg = 1 - edit_neg; return; }
+        d = digit_key(k);
+        if (d >= 0) {
+            if (edit_stage == 1) { edit_a2 = edit_a2 * 10 + d; }
+            else { edit_a1 = edit_a1 * 10 + d; }
+            edit_state = 1;
+            return;
+        }
+        if (k == K_EXE || k == K_OK) {
+            if (edit_cmd == CMD_GOTO && edit_stage == 0) {
+                edit_stage = 1;
+                edit_state = 0;
+                return;
+            }
+            if (edit_state == 1) { edit_state = 2; return; }  // highlight Confirm
+            commit_arg();
+            return;
+        }
+        if (k == K_UP || k == K_DOWN) { return; }
+        return;
+    }
+
+    if (view == VIEW_EDITOR) {
+        if (k == K_UP) { if (cursor > 0) { cursor = cursor - 1; } return; }
+        if (k == K_DOWN) { if (cursor < prog_count() && cursor < 3) { cursor = cursor + 1; } return; }
+        if (k == K_TOOLS) { view = VIEW_TOOLS; sel = 0; return; }
+        if (k == K_EXE) { view = VIEW_RUN; draw_run(); return; }
+        if (k == K_DEL) {
+            if (cursor < prog_count()) { prog_delete(cursor); }
+            if (cursor > 0 && cursor >= prog_count()) { cursor = cursor - 1; }
+            return;
+        }
+        if (k == K_AC_MATRIX) { prog_clear(); cursor = 0; return; }
+        d = digit_key(k);
+        if (d >= 1 && d <= 4) { start_edit(d); return; }
+        return;
+    }
+
+    // RUN: any ordinary key returns to the editor, Esc goes back to prompt
+    if (k == K_BACK || k == K_LEFT) { view = VIEW_PROMPT; }
+    else { view = VIEW_EDITOR; }
+}
+
+void main(void) {
+    buffered(1);
+    prog_clear();
+    view = VIEW_PROMPT;
+    cursor = 0;
+    sel = 0;
+    guard = 1;
+    prev_key = -1;
+    edit_cmd = 0;
+    edit_stage = 0;
+    tx = 96;
+    ty = 32;
+    th = 0;
+    wb(ADDR_STATE + ST_VIEW, VIEW_PROMPT);
+    draw_prompt();
+    while (1) {
+        int k = key();
+        mask_status();
+        if (k < 0) { prev_key = -1; delay(1); continue; }
+        if (k == prev_key) { delay(1); continue; }
+        prev_key = k;
+        handle_key(k);
+        wb(ADDR_STATE + ST_VIEW, view);
+        wb(ADDR_STATE + ST_CURSOR, cursor);
+        wb(ADDR_STATE + ST_LASTKEY, k & 255);
+        if (view == VIEW_PROMPT) { draw_prompt(); }
+        else if (view == VIEW_TOOLS) { draw_tools(); }
+        else if (view == VIEW_ARG) { draw_arg(); }
+        else if (view == VIEW_EDITOR) { draw_editor(); }
+        // VIEW_RUN keeps the turtle canvas already rendered by draw_run().
+        delay(1);
+    }
+}

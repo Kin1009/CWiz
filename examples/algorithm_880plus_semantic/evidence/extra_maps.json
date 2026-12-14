@@ -1,0 +1,352 @@
+{
+  "0x1d042": {
+    "target": "0x1de60",
+    "tokens": 24,
+    "source_dis": [
+      "PUSH LR"
+    ],
+    "target_dis": [
+      "PUSH LR"
+    ]
+  },
+  "0x1d056": {
+    "target": "0x1de74",
+    "tokens": 24,
+    "source_dis": [
+      "PUSH LR"
+    ],
+    "target_dis": [
+      "PUSH LR"
+    ]
+  },
+  "0x1d120": {
+    "target": "0x1df3e",
+    "tokens": 24,
+    "source_dis": [
+      "PUSH LR"
+    ],
+    "target_dis": [
+      "PUSH LR"
+    ]
+  },
+  "0x1d758": {
+    "target": "0x1e576",
+    "tokens": 24,
+    "source_dis": [
+      "PUSH LR"
+    ],
+    "target_dis": [
+      "PUSH LR"
+    ]
+  },
+  "0x1da72": {
+    "target": "0x1e7d4",
+    "tokens": 24,
+    "source_dis": [
+      "PUSH LR"
+    ],
+    "target_dis": [
+      "PUSH LR"
+    ]
+  },
+  "0x1da86": {
+    "target": "0x1e7e8",
+    "tokens": 24,
+    "source_dis": [
+      "PUSH LR"
+    ],
+    "target_dis": [
+      "PUSH LR"
+    ]
+  },
+  "0x1daf2": {
+    "target": "0x1e854",
+    "tokens": 24,
+    "source_dis": [
+      "PUSH LR"
+    ],
+    "target_dis": [
+      "PUSH LR"
+    ]
+  },
+  "0x23c5e": {
+    "target": "0x2a8fc",
+    "tokens": 24,
+    "source_dis": [
+      "CMP R0, #07H"
+    ],
+    "target_dis": [
+      "CMP R0, #07H"
+    ]
+  },
+  "0x25c86": {
+    "target": "0x2cabe",
+    "tokens": 24,
+    "source_dis": [
+      "MOV R0, #00H"
+    ],
+    "target_dis": [
+      "MOV R0, #00H"
+    ]
+  },
+  "0x25cb4": {
+    "target": "0x2caec",
+    "tokens": 24,
+    "source_dis": [
+      "PUSH LR"
+    ],
+    "target_dis": [
+      "PUSH LR"
+    ]
+  },
+  "0x27472": {
+    "target": "0x2e698",
+    "tokens": 24,
+    "source_dis": [
+      "PUSH LR"
+    ],
+    "target_dis": [
+      "PUSH LR"
+    ]
+  },
+  "0x297ba": {
+    "target": "0x30a82",
+    "tokens": 24,
+    "source_dis": [
+      "MOV ER2, ER0"
+    ],
+    "target_dis": [
+      "MOV ER2, ER0"
+    ]
+  },
+  "0x2a9e2": {
+    "target": "0x31f26",
+    "tokens": 24,
+    "source_dis": [
+      "MOV R0, #01H"
+    ],
+    "target_dis": [
+      "MOV R0, #01H"
+    ]
+  },
+  "0x2aa02": {
+    "target": "0x31f46",
+    "tokens": 24,
+    "source_dis": [
+      "MOV R0, #00H"
+    ],
+    "target_dis": [
+      "MOV R0, #00H"
+    ]
+  },
+  "0x2b8dc": {
+    "target": "0x33276",
+    "tokens": 24,
+    "source_dis": [
+      "MOV R0, #00H"
+    ],
+    "target_dis": [
+      "MOV R0, #00H"
+    ]
+  },
+  "0x2b9a8": {
+    "target": "0x333ca",
+    "tokens": 24,
+    "source_dis": [
+      "PUSH LR"
+    ],
+    "target_dis": [
+      "PUSH LR"
+    ]
+  },
+  "0x2c0a0": {
+    "target": "0x33978",
+    "tokens": 24,
+    "source_dis": [
+      "PUSH LR"
+    ],
+    "target_dis": [
+      "PUSH LR"
+    ]
+  },
+  "0x2e518": {
+    "target": "0x3634a",
+    "tokens": 24,
+    "source_dis": [
+      "PUSH LR"
+    ],
+    "target_dis": [
+      "PUSH LR"
+    ]
+  },
+  "0x2e5e2": {
+    "target": "0x36414",
+    "tokens": 24,
+    "source_dis": [
+      "PUSH LR"
+    ],
+    "target_dis": [
+      "PUSH LR"
+    ]
+  },
+  "0x2ea36": {
+    "target": "0x36732",
+    "tokens": 24,
+    "source_dis": [
+      "PUSH LR"
+    ],
+    "target_dis": [
+      "PUSH LR"
+    ]
+  },
+  "0x313f6": {
+    "target": "0x39320",
+    "tokens": 24,
+    "source_dis": [
+      "PUSH LR"
+    ],
+    "target_dis": [
+      "PUSH LR"
+    ]
+  },
+  "0x31a3e": {
+    "target": "0x3a036",
+    "tokens": 24,
+    "source_dis": [
+      "PUSH LR"
+    ],
+    "target_dis": [
+      "PUSH LR"
+    ]
+  },
+  "0x338c4": {
+    "target": "0x3c112",
+    "tokens": 24,
+    "source_dis": [
+      "MOV R2, #16H"
+    ],
+    "target_dis": [
+      "MOV R2, #F2H"
+    ]
+  },
+  "0x33c46": {
+    "target": "0x3c8c6",
+    "tokens": 24,
+    "source_dis": [
+      "MOV R0, #00H"
+    ],
+    "target_dis": [
+      "MOV R0, #00H"
+    ]
+  },
+  "0x38600": {
+    "target": "0x429d6",
+    "tokens": 24,
+    "source_dis": [
+      "CMP R0, #03H"
+    ],
+    "target_dis": [
+      "CMP R0, #03H"
+    ]
+  },
+  "0x3caec": {
+    "target": "0x486d6",
+    "tokens": 24,
+    "source_dis": [
+      "PUSH LR"
+    ],
+    "target_dis": [
+      "PUSH LR"
+    ]
+  },
+  "0x3ce0c": {
+    "target": "0x48a08",
+    "tokens": 24,
+    "source_dis": [
+      "PUSH LR"
+    ],
+    "target_dis": [
+      "PUSH LR"
+    ]
+  },
+  "0x3e682": {
+    "target": "0x4a69e",
+    "tokens": 24,
+    "source_dis": [
+      "PUSH LR"
+    ],
+    "target_dis": [
+      "PUSH LR"
+    ]
+  },
+  "0x7caa": {
+    "target": "0x92c0",
+    "tokens": 24,
+    "source_dis": [
+      "PUSH LR"
+    ],
+    "target_dis": [
+      "PUSH LR"
+    ]
+  },
+  "0x8bfa": {
+    "target": "0x9fe4",
+    "tokens": 24,
+    "source_dis": [
+      "MOV ER2, ER0"
+    ],
+    "target_dis": [
+      "MOV ER2, ER0"
+    ]
+  },
+  "0x927c": {
+    "target": "0xa6ae",
+    "tokens": 24,
+    "source_dis": [
+      "PUSH LR"
+    ],
+    "target_dis": [
+      "PUSH LR"
+    ]
+  },
+  "0xa5d8": {
+    "target": "0xbada",
+    "tokens": 24,
+    "source_dis": [
+      "MOV R1, #07H"
+    ],
+    "target_dis": [
+      "MOV R1, #07H"
+    ]
+  },
+  "0xa6f2": {
+    "target": "0xbc7e",
+    "tokens": 24,
+    "source_dis": [
+      "PUSH LR"
+    ],
+    "target_dis": [
+      "PUSH LR"
+    ]
+  },
+  "0xce7a": {
+    "target": "0xe6d4",
+    "tokens": 24,
+    "source_dis": [
+      "PUSH LR"
+    ],
+    "target_dis": [
+      "PUSH LR"
+    ]
+  },
+  "0xe14e": {
+    "target": "0x1f93c",
+    "tokens": 24,
+    "source_dis": [
+      "PUSH LR"
+    ],
+    "target_dis": [
+      "PUSH LR"
+    ]
+  }
+}

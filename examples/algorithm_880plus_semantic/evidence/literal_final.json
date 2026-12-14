@@ -1,0 +1,51 @@
+{
+  "base": "0x60000",
+  "dispatch_entry": "0x6f020",
+  "shim": "0x6f060",
+  "key_ram": "0x91FE",
+  "getkey_redirects": [
+    {
+      "source_pc": "0x42d0c",
+      "payload_off": "0x2e",
+      "from": "0x29958",
+      "to": "0x6f060"
+    },
+    {
+      "source_pc": "0x1ea48",
+      "payload_off": "0x1d56",
+      "from": "0x29958",
+      "to": "0x6f060"
+    },
+    {
+      "source_pc": "0x22c02",
+      "payload_off": "0x47fa",
+      "from": "0x29958",
+      "to": "0x6f060"
+    },
+    {
+      "source_pc": "0x22ca6",
+      "payload_off": "0x489e",
+      "from": "0x29958",
+      "to": "0x6f060"
+    },
+    {
+      "source_pc": "0x305e4",
+      "payload_off": "0xabaa",
+      "from": "0x29958",
+      "to": "0x6f060"
+    }
+  ],
+  "state_bytes": [
+    "0x91b1",
+    "0x91cd",
+    "0x91e6",
+    "0x91e7",
+    "0x91f1",
+    "0x9208"
+  ],
+  "word_fix": {
+    "0x919e": "0xfc26"
+  },
+  "length": 61556,
+  "sha256": "e21418b50ffbd248b6b9ca3330305d9136a39d1059e3eb77cacad887ba3f7690"
+}

@@ -1,0 +1,118 @@
+// algo_turtle.cwiz — turtle runtime for the Algorithm cwapp.
+//
+// Heading is stored in "turn units": 16 units = one full revolution, so
+// Turn 4 is a right angle.  Unit 0 points right (+x), units increase clockwise
+// because screen y grows downwards.  Direction n sets this absolute heading.
+// Each unit has an integer direction vector of length 16; Move n advances n
+// screen pixels along that vector (dividing the vector by 16 at draw time).
+
+#pragma once
+
+#include "algo_mem_880plus.cwiz"
+#include "algo_program_880plus.cwiz"
+
+int turtle_x;
+int turtle_y;
+int turtle_h;
+int turtle_steps;
+int turtle_error;
+int dir_dx;
+int dir_dy;
+
+int t_abs(int v) { if (v < 0) { return 0 - v; } return v; }
+
+int norm_heading(int h) {
+    h = h % 16;
+    if (h < 0) { h = h + 16; }
+    return h;
+}
+
+// Integer approximations of (cos, sin) * 16 for the 16 headings.
+void heading_vector(int h) {
+    h = norm_heading(h);
+    if (h == 0)  { dir_dx = 16;  dir_dy = 0;   }
+    else if (h == 1)  { dir_dx = 15;  dir_dy = 6;   }
+    else if (h == 2)  { dir_dx = 11;  dir_dy = 11;  }
+    else if (h == 3)  { dir_dx = 6;   dir_dy = 15;  }
+    else if (h == 4)  { dir_dx = 0;   dir_dy = 16;  }
+    else if (h == 5)  { dir_dx = -6;  dir_dy = 15;  }
+    else if (h == 6)  { dir_dx = -11; dir_dy = 11;  }
+    else if (h == 7)  { dir_dx = -15; dir_dy = 6;   }
+    else if (h == 8)  { dir_dx = -16; dir_dy = 0;   }
+    else if (h == 9)  { dir_dx = -15; dir_dy = -6;  }
+    else if (h == 10) { dir_dx = -11; dir_dy = -11; }
+    else if (h == 11) { dir_dx = -6;  dir_dy = -15; }
+    else if (h == 12) { dir_dx = 0;   dir_dy = -16; }
+    else if (h == 13) { dir_dx = 6;   dir_dy = -15; }
+    else if (h == 14) { dir_dx = 11;  dir_dy = -11; }
+    else { dir_dx = 15; dir_dy = -6; }
+}
+
+int clip_x(int v) { if (v < 0) { return 0; } if (v > 191) { return 191; } return v; }
+int clip_y(int v) { if (v < 0) { return 0; } if (v > 62) { return 62; } return v; }
+
+void turtle_move(int n) {
+    int x1;
+    int y1;
+    heading_vector(turtle_h);
+    x1 = turtle_x + (dir_dx * n) / 16;
+    y1 = turtle_y + (dir_dy * n) / 16;
+    if (x1 < 0 || x1 > 191 || y1 < 0 || y1 > 62) { turtle_error = 1; }
+    x1 = clip_x(x1);
+    y1 = clip_y(y1);
+    line(turtle_x, turtle_y, x1, y1, 1);
+    turtle_x = x1;
+    turtle_y = y1;
+    turtle_steps = turtle_steps + t_abs(n);
+}
+
+void turtle_goto(int nx, int ny) {
+    if (nx < 0 || nx > 191 || ny < 0 || ny > 62) { turtle_error = 1; }
+    nx = clip_x(nx);
+    ny = clip_y(ny);
+    line(turtle_x, turtle_y, nx, ny, 1);
+    turtle_steps = turtle_steps + t_abs(nx - turtle_x) + t_abs(ny - turtle_y);
+    turtle_x = nx;
+    turtle_y = ny;
+}
+
+// A small cross marks the final turtle position; a short tip shows heading.
+void draw_turtle_marker(void) {
+    int x = turtle_x;
+    int y = turtle_y;
+    pixel(x, y, 1);
+    pixel(x - 1, y, 1);
+    pixel(x + 1, y, 1);
+    pixel(x, y - 1, 1);
+    pixel(x, y + 1, 1);
+    heading_vector(turtle_h);
+    pixel(x + dir_dx / 8, y + dir_dy / 8, 1);
+}
+
+// Execute the compact program.  Leaves the drawing in SB2; caller calls
+// render() after adding any banner text.
+void run_program(void) {
+    int i;
+    int n = prog_count();
+    int cmd;
+    turtle_x = 96;
+    turtle_y = 31;
+    turtle_h = 0;
+    turtle_steps = 0;
+    turtle_error = 0;
+    clear();
+    for (i = 0; i < n; i = i + 1) {
+        cmd = prog_cmd(i);
+        if (cmd == CMD_MOVE) { turtle_move(prog_arg1(i)); }
+        else if (cmd == CMD_TURN) { turtle_h = norm_heading(turtle_h + prog_arg1(i)); }
+        else if (cmd == CMD_DIR) { turtle_h = norm_heading(prog_arg1(i)); }
+        else if (cmd == CMD_GOTO) { turtle_goto(prog_arg1(i), prog_arg2(i)); }
+        wb(ADDR_STATE + ST_LAST_CMD, cmd);
+    }
+    draw_turtle_marker();
+    publish_state(VIEW_DONE, rb(ADDR_STATE + ST_CURSOR),
+                  rb(ADDR_STATE + ST_LAST_CMD), turtle_x, turtle_y,
+                  turtle_h, turtle_steps, turtle_error,
+                  rb(ADDR_STATE + ST_ARGSTAGE), rb(ADDR_STATE + ST_EDITCMD),
+                  rb(ADDR_STATE + ST_TOP), rb(ADDR_STATE + ST_LASTKEY));
+}

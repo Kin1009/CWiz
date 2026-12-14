@@ -1,0 +1,72 @@
+{
+  "idle": {
+    "status": [
+      "state      running",
+      "pc         0x611A  sp 0xEC84  lr 0x60E8"
+    ],
+    "r0": [
+      "r0          0x02  (8 bits)"
+    ],
+    "er0": "0000919e  26 fc                                             |&.|"
+  },
+  "P": {
+    "status": [
+      "state      running",
+      "pc         0x611A  sp 0xEBF8  lr 0x60E8"
+    ],
+    "r0": [
+      "r0          0x02  (8 bits)"
+    ],
+    "er0": "0000919e  0a fc                                             |..|"
+  },
+  "Return": {
+    "status": [
+      "state      running",
+      "pc         0x611A  sp 0xEB5E  lr 0x60E8"
+    ],
+    "r0": [
+      "r0          0x02  (8 bits)"
+    ],
+    "er0": "0000919e  42 fc                                             |B.|"
+  },
+  "Keypad 1": {
+    "status": [
+      "state      running",
+      "pc         0x611A  sp 0xEB2E  lr 0x60E8"
+    ],
+    "r0": [
+      "r0          0x02  (8 bits)"
+    ],
+    "er0": "0000919e  31 00                                             |1.|"
+  },
+  "Keypad 5": {
+    "status": [
+      "state      running",
+      "pc         0x611A  sp 0xEB2E  lr 0x60E8"
+    ],
+    "r0": [
+      "r0          0x02  (8 bits)"
+    ],
+    "er0": "0000919e  35 00                                             |5.|"
+  },
+  "Escape": {
+    "status": [
+      "state      running",
+      "pc         0x611A  sp 0xEB5E  lr 0x60E8"
+    ],
+    "r0": [
+      "r0          0x02  (8 bits)"
+    ],
+    "er0": "0000919e  00 00                                             |..|"
+  },
+  "Home": {
+    "status": [
+      "state      running",
+      "pc         0x611A  sp 0xECB4  lr 0x60E8"
+    ],
+    "r0": [
+      "r0          0x02  (8 bits)"
+    ],
+    "er0": "0000919e  24 fc                                             |$.|"
+  }
+}

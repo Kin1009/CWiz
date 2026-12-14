@@ -1,0 +1,283 @@
+=== fx-92B 0xBCB2 0xBCB2..0xBE1A ===
+00bcb2  PUSH LR                            ; PUSH     ctrl    
+00bcb4  BL 0x0869C                         ; BL       call    
+00bcb8  ADD SP, #-2                        ; ADD      ctrl    
+00bcba  MOV R0, #34H                       ; MOV      alu     
+00bcbc  MOV R1, #EBH                       ; MOV      alu     
+00bcbe  ST ER0, -2[FP]                     ; ST       store   
+00bcc0  MOV ER0, ER14                      ; MOV      alu     
+00bcc2  ADD ER0, #FFFEH                    ; ADD      alu     
+00bcc4  BL 0x22F38                         ; BL       call    
+00bcc8  CMP R0, #00H                       ; CMP      alu     
+00bcca  BEQ 0x0BCDC                        ; BEQ      branch  
+00bccc  CMP R0, #01H                       ; CMP      alu     
+00bcce  BNE 0x0BCD4                        ; BNE      branch  
+00bcd0  B 0x0BD7E                          ; B        branch  
+00bcd4  CMP R0, #03H                       ; CMP      alu     
+00bcd6  BEQ 0x0BCE2                        ; BEQ      branch  
+00bcd8  CMP R0, #04H                       ; CMP      alu     
+00bcda  BEQ 0x0BD54                        ; BEQ      branch  
+00bcdc  MOV R0, #00H                       ; MOV      alu     
+00bcde  B 0x086A4                          ; B        branch  
+00bce2  L ER0, -2[FP]                      ; L        load    
+00bce4  CMP R0, #02H                       ; CMP      alu     
+00bce6  CMPC R1, #EDH                      ; CMPC     alu     
+00bce8  BNE 0x0BCFC                        ; BNE      branch  
+00bcea  MOV R0, #00H                       ; MOV      alu     
+00bcec  ST R0, 0x91A3                      ; ST       store   
+00bcf0  BL 0x24C50                         ; BL       call    
+00bcf4  MOV R0, #12H                       ; MOV      alu     
+00bcf6  ST R0, 0x91A4                      ; ST       store   
+00bcfa  BAL 0x0BCDC                        ; BAL      branch  
+00bcfc  CMP R0, #03H                       ; CMP      alu     
+00bcfe  CMPC R1, #EDH                      ; CMPC     alu     
+00bd00  BNE 0x0BD18                        ; BNE      branch  
+00bd02  BL 0x09630                         ; BL       call    
+00bd06  L R0, 0x91C4                       ; L        load    
+00bd0a  L R1, 0x91C5                       ; L        load    
+00bd0e  ADD R0, R1                         ; ADD      alu     
+00bd10  ADD R0, #FFH                       ; ADD      alu     
+00bd12  BL 0x1F050                         ; BL       call    
+00bd16  BAL 0x0BCDC                        ; BAL      branch  
+00bd18  CMP R0, #04H                       ; CMP      alu     
+00bd1a  CMPC R1, #EDH                      ; CMPC     alu     
+00bd1c  BNE 0x0BD28                        ; BNE      branch  
+00bd1e  BL 0x09630                         ; BL       call    
+00bd22  BL 0x0B26E                         ; BL       call    
+00bd26  BAL 0x0BCDC                        ; BAL      branch  
+00bd28  CMP R0, #05H                       ; CMP      alu     
+00bd2a  CMPC R1, #EDH                      ; CMPC     alu     
+00bd2c  BNE 0x0BD40                        ; BNE      branch  
+00bd2e  BL 0x2799C                         ; BL       call    
+00bd32  CMP R0, #01H                       ; CMP      alu     
+00bd34  BEQ 0x0BCDC                        ; BEQ      branch  
+00bd36  CMP R0, #04H                       ; CMP      alu     
+00bd38  BEQ 0x0BD54                        ; BEQ      branch  
+00bd3a  BL 0x069AE                         ; BL       call    
+00bd3e  BAL 0x0BCDC                        ; BAL      branch  
+00bd40  CMP R0, #00H                       ; CMP      alu     
+00bd42  CMPC R1, #EDH                      ; CMPC     alu     
+00bd44  BEQ 0x0BD4C                        ; BEQ      branch  
+00bd46  CMP R0, #01H                       ; CMP      alu     
+00bd48  CMPC R1, #EDH                      ; CMPC     alu     
+00bd4a  BNE 0x0BD68                        ; BNE      branch  
+00bd4c  BL 0x0C4BA                         ; BL       call    
+00bd50  CMP R0, #04H                       ; CMP      alu     
+00bd52  BNE 0x0BD58                        ; BNE      branch  
+00bd54  MOV R0, #04H                       ; MOV      alu     
+00bd56  BAL 0x0BCDE                        ; BAL      branch  
+00bd58  CMP R0, #00H                       ; CMP      alu     
+00bd5a  BEQ 0x0BD60                        ; BEQ      branch  
+00bd5c  BL 0x24C50                         ; BL       call    
+00bd60  MOV R0, #12H                       ; MOV      alu     
+00bd62  ST R0, 0x91A4                      ; ST       store   
+00bd66  BAL 0x0BCDC                        ; BAL      branch  
+00bd68  CMP R0, #06H                       ; CMP      alu     
+00bd6a  CMPC R1, #EDH                      ; CMPC     alu     
+00bd6c  BNE 0x0BCDC                        ; BNE      branch  
+00bd6e  BL 0x09630                         ; BL       call    
+00bd72  BL 0x31D46                         ; BL       call    
+00bd76  BL 0x069AE                         ; BL       call    
+00bd7a  B 0x0BCDC                          ; B        branch  
+00bd7e  L ER0, -2[FP]                      ; L        load    
+00bd80  CMP R0, #4CH                       ; CMP      alu     
+00bd82  CMPC R1, #ECH                      ; CMPC     alu     
+00bd84  BNE 0x0BD8A                        ; BNE      branch  
+00bd86  B 0x0BCEA                          ; B        branch  
+00bd8a  CMP R0, #4BH                       ; CMP      alu     
+00bd8c  CMPC R1, #ECH                      ; CMPC     alu     
+00bd8e  BEQ 0x0BD94                        ; BEQ      branch  
+00bd90  B 0x0BCDC                          ; B        branch  
+00bd94  BL 0x09630                         ; BL       call    
+00bd98  BL 0x31D46                         ; BL       call    
+00bd9c  B 0x0BCDC                          ; B        branch  
+00bda0  PUSH LR                            ; PUSH     ctrl    
+00bda2  BL 0x0869C                         ; BL       call    
+00bda6  MOV ER8, ER0                       ; MOV      alu     
+00bda8  L R0, 0x9186                       ; L        load    
+00bdac  MOV R4, R0                         ; MOV      alu     
+00bdae  L R0, 0x91B1                       ; L        load    
+00bdb2  BNE 0x0BDB8                        ; BNE      branch  
+00bdb4  MOV ER0, #000EH                    ; MOV      alu     
+00bdb6  BAL 0x0BDBA                        ; BAL      branch  
+00bdb8  MOV ER0, #001CH                    ; MOV      alu     
+00bdba  MOV ER2, ER0                       ; MOV      alu     
+00bdbc  MOV R5, R0                         ; MOV      alu     
+00bdbe  MOV ER6, ER8                       ; MOV      alu     
+00bdc0  MOV R0, #68H                       ; MOV      alu     
+00bdc2  MOV R1, #BAH                       ; MOV      alu     
+00bdc4  MOV ER12, ER0                      ; MOV      alu     
+00bdc6  MOV R0, R4                         ; MOV      alu     
+00bdc8  MUL ER0, R2                        ; MUL      alu     
+00bdca  PUSH ER0                           ; PUSH     ctrl    
+00bdcc  MOV ER2, ER12                      ; MOV      alu     
+00bdce  MOV ER0, ER8                       ; MOV      alu     
+00bdd0  BL 0x300DE                         ; BL       call    
+00bdd4  ADD SP, #+2                        ; ADD      ctrl    
+00bdd6  MOV R10, #00H                      ; MOV      alu     
+00bdd8  BAL 0x0BDEE                        ; BAL      branch  
+00bdda  MOV ER0, ER6                       ; MOV      alu     
+00bddc  BL 0x1E014                         ; BL       call    
+00bde0  MOV ER0, ER6                       ; MOV      alu     
+00bde2  BL 0x1DA4A                         ; BL       call    
+00bde6  MOV R0, R5                         ; MOV      alu     
+00bde8  MOV R1, #00H                       ; MOV      alu     
+00bdea  ADD ER6, ER0                       ; ADD      alu     
+00bdec  ADD R10, #01H                      ; ADD      alu     
+00bdee  CMP R10, R4                        ; CMP      alu     
+00bdf0  BLT 0x0BDDA                        ; BLT      branch  
+00bdf2  MOV R0, #00H                       ; MOV      alu     
+00bdf4  PUSH R0                            ; PUSH     ctrl    
+00bdf6  MOV R0, R5                         ; MOV      alu     
+00bdf8  MOV R1, #00H                       ; MOV      alu     
+00bdfa  PUSH ER0                           ; PUSH     ctrl    
+00bdfc  MOV R2, R4                         ; MOV      alu     
+00bdfe  MOV R3, #00H                       ; MOV      alu     
+00be00  MOV ER0, ER8                       ; MOV      alu     
+00be02  BL 0x32578                         ; BL       call    
+00be06  ADD SP, #+4                        ; ADD      ctrl    
+00be08  B 0x086A4                          ; B        branch  
+00be0c  MOV R0, #00H                       ; MOV      alu     
+00be0e  ST R0, 0x91D2                      ; ST       store   
+00be12  ST R0, 0x91F4                      ; ST       store   
+00be16  ST R0, 0x91F5                      ; ST       store   
+
+=== FY-523A 0xD1F8 0xD1F8..0xD352 ===
+00d1f8  PUSH LR                            ; PUSH     ctrl    
+00d1fa  BL 0x09A6E                         ; BL       call    
+00d1fe  ADD SP, #-2                        ; ADD      ctrl    
+00d200  MOV R0, #36H                       ; MOV      alu     
+00d202  MOV R1, #EBH                       ; MOV      alu     
+00d204  ST ER0, -2[FP]                     ; ST       store   
+00d206  MOV ER0, ER14                      ; MOV      alu     
+00d208  ADD ER0, #FFFEH                    ; ADD      alu     
+00d20a  BL 0x29958                         ; BL       call    
+00d20e  CMP R0, #00H                       ; CMP      alu     
+00d210  BEQ 0x0D222                        ; BEQ      branch  
+00d212  CMP R0, #01H                       ; CMP      alu     
+00d214  BNE 0x0D21A                        ; BNE      branch  
+00d216  B 0x0D2C4                          ; B        branch  
+00d21a  CMP R0, #03H                       ; CMP      alu     
+00d21c  BEQ 0x0D228                        ; BEQ      branch  
+00d21e  CMP R0, #04H                       ; CMP      alu     
+00d220  BEQ 0x0D29A                        ; BEQ      branch  
+00d222  MOV R0, #00H                       ; MOV      alu     
+00d224  B 0x09A76                          ; B        branch  
+00d228  L ER0, -2[FP]                      ; L        load    
+00d22a  CMP R0, #02H                       ; CMP      alu     
+00d22c  CMPC R1, #EDH                      ; CMPC     alu     
+00d22e  BNE 0x0D242                        ; BNE      branch  
+00d230  MOV R0, #00H                       ; MOV      alu     
+00d232  ST R0, 0x91A3                      ; ST       store   
+00d236  BL 0x2BAC4                         ; BL       call    
+00d23a  MOV R0, #12H                       ; MOV      alu     
+00d23c  ST R0, 0x91A4                      ; ST       store   
+00d240  BAL 0x0D222                        ; BAL      branch  
+00d242  CMP R0, #03H                       ; CMP      alu     
+00d244  CMPC R1, #EDH                      ; CMPC     alu     
+00d246  BNE 0x0D25E                        ; BNE      branch  
+00d248  BL 0x0AAA0                         ; BL       call    
+00d24c  L R0, 0x91C4                       ; L        load    
+00d250  L R1, 0x91C5                       ; L        load    
+00d254  ADD R0, R1                         ; ADD      alu     
+00d256  ADD R0, #FFH                       ; ADD      alu     
+00d258  BL 0x252A2                         ; BL       call    
+00d25c  BAL 0x0D222                        ; BAL      branch  
+00d25e  CMP R0, #04H                       ; CMP      alu     
+00d260  CMPC R1, #EDH                      ; CMPC     alu     
+00d262  BNE 0x0D26E                        ; BNE      branch  
+00d264  BL 0x0AAA0                         ; BL       call    
+00d268  BL 0x0C7EE                         ; BL       call    
+00d26c  BAL 0x0D222                        ; BAL      branch  
+00d26e  CMP R0, #05H                       ; CMP      alu     
+00d270  CMPC R1, #EDH                      ; CMPC     alu     
+00d272  BNE 0x0D286                        ; BNE      branch  
+00d274  BL 0x2EBB0                         ; BL       call    
+00d278  CMP R0, #01H                       ; CMP      alu     
+00d27a  BEQ 0x0D222                        ; BEQ      branch  
+00d27c  CMP R0, #04H                       ; CMP      alu     
+00d27e  BEQ 0x0D29A                        ; BEQ      branch  
+00d280  BL 0x07C44                         ; BL       call    
+00d284  BAL 0x0D222                        ; BAL      branch  
+00d286  CMP R0, #00H                       ; CMP      alu     
+00d288  CMPC R1, #EDH                      ; CMPC     alu     
+00d28a  BEQ 0x0D292                        ; BEQ      branch  
+00d28c  CMP R0, #01H                       ; CMP      alu     
+00d28e  CMPC R1, #EDH                      ; CMPC     alu     
+00d290  BNE 0x0D2AE                        ; BNE      branch  
+00d292  BL 0x0DC84                         ; BL       call    
+00d296  CMP R0, #04H                       ; CMP      alu     
+00d298  BNE 0x0D29E                        ; BNE      branch  
+00d29a  MOV R0, #04H                       ; MOV      alu     
+00d29c  BAL 0x0D224                        ; BAL      branch  
+00d29e  CMP R0, #00H                       ; CMP      alu     
+00d2a0  BEQ 0x0D2A6                        ; BEQ      branch  
+00d2a2  BL 0x2BAC4                         ; BL       call    
+00d2a6  MOV R0, #12H                       ; MOV      alu     
+00d2a8  ST R0, 0x91A4                      ; ST       store   
+00d2ac  BAL 0x0D222                        ; BAL      branch  
+00d2ae  CMP R0, #06H                       ; CMP      alu     
+00d2b0  CMPC R1, #EDH                      ; CMPC     alu     
+00d2b2  BNE 0x0D222                        ; BNE      branch  
+00d2b4  BL 0x0AAA0                         ; BL       call    
+00d2b8  BL 0x3A3C8                         ; BL       call    
+00d2bc  BL 0x07C44                         ; BL       call    
+00d2c0  B 0x0D222                          ; B        branch  
+00d2c4  L ER0, -2[FP]                      ; L        load    
+00d2c6  CMP R0, #75H                       ; CMP      alu     
+00d2c8  CMPC R1, #ECH                      ; CMPC     alu     
+00d2ca  BNE 0x0D2D0                        ; BNE      branch  
+00d2cc  B 0x0D230                          ; B        branch  
+00d2d0  CMP R0, #74H                       ; CMP      alu     
+00d2d2  CMPC R1, #ECH                      ; CMPC     alu     
+00d2d4  BEQ 0x0D2DA                        ; BEQ      branch  
+00d2d6  B 0x0D222                          ; B        branch  
+00d2da  BL 0x0AAA0                         ; BL       call    
+00d2de  BL 0x3A3C8                         ; BL       call    
+00d2e2  B 0x0D222                          ; B        branch  
+00d2e6  PUSH LR                            ; PUSH     ctrl    
+00d2e8  BL 0x09A6E                         ; BL       call    
+00d2ec  MOV ER8, ER0                       ; MOV      alu     
+00d2ee  L R0, 0x9186                       ; L        load    
+00d2f2  MOV R4, R0                         ; MOV      alu     
+00d2f4  L R0, 0x91B1                       ; L        load    
+00d2f8  BNE 0x0D2FE                        ; BNE      branch  
+00d2fa  MOV ER0, #000EH                    ; MOV      alu     
+00d2fc  BAL 0x0D300                        ; BAL      branch  
+00d2fe  MOV ER0, #001CH                    ; MOV      alu     
+00d300  MOV ER2, ER0                       ; MOV      alu     
+00d302  MOV R5, R0                         ; MOV      alu     
+00d304  MOV ER6, ER8                       ; MOV      alu     
+00d306  MOV R0, #68H                       ; MOV      alu     
+00d308  MOV R1, #BAH                       ; MOV      alu     
+00d30a  MOV ER12, ER0                      ; MOV      alu     
+00d30c  MOV R0, R4                         ; MOV      alu     
+00d30e  MUL ER0, R2                        ; MUL      alu     
+00d310  PUSH ER0                           ; PUSH     ctrl    
+00d312  MOV ER2, ER12                      ; MOV      alu     
+00d314  MOV ER0, ER8                       ; MOV      alu     
+00d316  BL 0x37F86                         ; BL       call    
+00d31a  ADD SP, #+2                        ; ADD      ctrl    
+00d31c  MOV R10, #00H                      ; MOV      alu     
+00d31e  BAL 0x0D334                        ; BAL      branch  
+00d320  MOV ER0, ER6                       ; MOV      alu     
+00d322  BL 0x1ED72                         ; BL       call    
+00d326  MOV ER0, ER6                       ; MOV      alu     
+00d328  BL 0x1E7AC                         ; BL       call    
+00d32c  MOV R0, R5                         ; MOV      alu     
+00d32e  MOV R1, #00H                       ; MOV      alu     
+00d330  ADD ER6, ER0                       ; ADD      alu     
+00d332  ADD R10, #01H                      ; ADD      alu     
+00d334  CMP R10, R4                        ; CMP      alu     
+00d336  BLT 0x0D320                        ; BLT      branch  
+00d338  MOV R0, #00H                       ; MOV      alu     
+00d33a  PUSH R0                            ; PUSH     ctrl    
+00d33c  MOV R0, R5                         ; MOV      alu     
+00d33e  MOV R1, #00H                       ; MOV      alu     
+00d340  PUSH ER0                           ; PUSH     ctrl    
+00d342  MOV R2, R4                         ; MOV      alu     
+00d344  MOV R3, #00H                       ; MOV      alu     
+00d346  MOV ER0, ER8                       ; MOV      alu     
+00d348  BL 0x3A66C                         ; BL       call    
+00d34c  ADD SP, #+4                        ; ADD      ctrl    
+00d34e  B 0x09A76                          ; B        branch  

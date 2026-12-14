@@ -1,0 +1,14 @@
+{
+  "P": {
+    "pc": "0x731C",
+    "alive": false
+  },
+  "Keypad 1": {
+    "pc": "0x731C",
+    "alive": false
+  },
+  "Return": {
+    "pc": "0x731C",
+    "alive": false
+  }
+}

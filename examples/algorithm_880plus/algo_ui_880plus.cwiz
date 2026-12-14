@@ -1,0 +1,125 @@
+// algo_ui.cwiz — the four screens of the Algorithm cwapp.
+//
+// All text is plain string literals and direct glyph()/num() calls.  On this
+// compiler passing a char* through a helper renders garbage, so no helper ever
+// takes a string argument.  Status icons are masked exactly as in mathapp.
+
+#pragma once
+
+#include "algo_mem_880plus.cwiz"
+#include "algo_program_880plus.cwiz"
+#include "algo_turtle_880plus.cwiz"
+
+// The firmware key helper marks modifier icons in SB2 whenever SHIFT/ALPHA/
+// (M)/STO are held.  Keep the whole 23-byte status row dark.
+void mask_status(void) {
+    int a = 0xF800;
+    while (a <= 0xF816) {
+        setStatus(a, LOW);
+        a = a + 1;
+    }
+    renderStatus();
+}
+
+// Print one stored command at (x, y).
+void draw_command(int x, int y, int cmd, int a1, int a2) {
+    int nx;
+    if (cmd == CMD_MOVE) {
+        print(x, y, "Move ");
+        num(x + 30, y, a1);
+    } else if (cmd == CMD_TURN) {
+        print(x, y, "Turn ");
+        num(x + 30, y, a1);
+    } else if (cmd == CMD_DIR) {
+        print(x, y, "Direction ");
+        num(x + 60, y, a1);
+    } else if (cmd == CMD_GOTO) {
+        print(x, y, "Go to ");
+        nx = num(x + 36, y, a1);
+        glyph(nx + 2, y, ',');
+        num(nx + 8, y, a2);
+    } else {
+        glyph(x, y, '?');
+    }
+}
+
+// Entry screen, matching the donor wording ("Press [TOOLS] to create an
+// algorithm.") with an explicit key hint on the last row.
+void draw_prompt(void) {
+    clear();
+    print(2, 2, "ALGORITHM");
+    print(2, 18, "Press [TOOLS] to");
+    print(2, 28, "create an");
+    print(2, 38, "algorithm.");
+    print(2, 54, "TOOLS: edit");
+    render();
+}
+
+void draw_editor(void) {
+    int cursor = rb(ADDR_STATE + ST_CURSOR);
+    int top = rb(ADDR_STATE + ST_TOP);
+    int n = prog_count();
+    int row;
+    clear();
+    print(2, 2, "ALGORITHM EDITOR");
+    row = 0;
+    while (row < 5) {
+        int i = top + row;
+        int y = 10 + row * 9;
+        if (i < n) {
+            if (i == cursor) { glyph(2, y, '>'); }
+            else { glyph(2, y, ' '); }
+            num(10, y, i + 1);
+            glyph(16, y, ':');
+            draw_command(22, y, prog_cmd(i), prog_arg1(i), prog_arg2(i));
+        } else if (i == n && n < MAX_LINES) {
+            glyph(2, y, ' ');
+            num(10, y, i + 1);
+            glyph(16, y, ':');
+            if (i == cursor) { print(22, y, "<new>"); }
+        }
+        row = row + 1;
+    }
+    print(2, 54, "1-4 add EXE run DEL del");
+    render();
+}
+
+// Argument-entry screen.  edit_a1/edit_a2 hold magnitudes; edit_neg applies
+// the sign at commit time.
+void draw_arg(int cmd, int stage, int a1, int a2, int neg) {
+    clear();
+    print(2, 2, "ENTER ARGUMENT");
+    if (cmd == CMD_MOVE) {
+        print(2, 14, "Move n:");
+        if (neg) { glyph(54, 14, '-'); }
+        num(60, 14, a1);
+    } else if (cmd == CMD_TURN) {
+        print(2, 14, "Turn n:");
+        if (neg) { glyph(54, 14, '-'); }
+        num(60, 14, a1);
+    } else if (cmd == CMD_DIR) {
+        print(2, 14, "Direction n:");
+        if (neg) { glyph(72, 14, '-'); }
+        num(78, 14, a1);
+    } else if (cmd == CMD_GOTO) {
+        print(2, 14, "Go to x:");
+        if (neg && stage == 0) { glyph(54, 14, '-'); }
+        num(60, 14, a1);
+        if (stage == 1) {
+            print(2, 26, "Go to y:");
+            if (neg) { glyph(54, 26, '-'); }
+            num(60, 26, a2);
+        }
+    }
+    print(2, 46, "digits EXE next DEL back");
+    print(2, 54, "AC cancel  (-) sign");
+    render();
+}
+
+// Called after run_program() left the turtle drawing in SB2.
+void draw_done(int error, int steps) {
+    print(2, 2, "RUN DONE");
+    print(2, 54, "OPTN edit  AC prompt");
+    if (error) { print(120, 2, "CLIP"); }
+    render();
+}

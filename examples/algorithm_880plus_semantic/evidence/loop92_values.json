@@ -1,0 +1,120 @@
+{
+  "idle": {
+    "pc": "0x2B276",
+    "state": "state      paused",
+    "r0": [
+      "r0          0x00  (8 bits)"
+    ],
+    "er0": "0000919e  26 fc                                             |&.|",
+    "bt": [
+      "PC        SYMBOL",
+      "0x2B276   f_2b276",
+      "0xBBF8    f_bbf8"
+    ]
+  },
+  "P": {
+    "pc": "0x611A",
+    "state": "state      running",
+    "r0": [
+      "r0          0x02  (8 bits)"
+    ],
+    "er0": "0000919e  26 fc                                             |&.|",
+    "bt": [
+      "PC        SYMBOL",
+      "0x60DA    f_60da",
+      "0x26C64   f_26c64",
+      "0x2CF36   f_2cf36",
+      "0x43864   f_43864",
+      "0x2B276   f_2b276",
+      "0xBBF8    f_bbf8"
+    ]
+  },
+  "Return": {
+    "pc": "0x611A",
+    "state": "state      running",
+    "r0": [
+      "r0          0x02  (8 bits)"
+    ],
+    "er0": "0000919e  30 fc                                             |0.|",
+    "bt": [
+      "PC        SYMBOL",
+      "0x60DA    f_60da",
+      "0x26C64   f_26c64",
+      "0x2CF36   f_2cf36",
+      "0x43864   f_43864",
+      "0x295E2   f_295e2",
+      "0x2B276   f_2b276",
+      "0xBBF8    f_bbf8"
+    ]
+  },
+  "Keypad 1": {
+    "pc": "0x611A",
+    "state": "state      running",
+    "r0": [
+      "r0          0x02  (8 bits)"
+    ],
+    "er0": "0000919e  30 fc                                             |0.|",
+    "bt": [
+      "PC        SYMBOL",
+      "0x60DA    f_60da",
+      "0x26C64   f_26c64",
+      "0x2CF36   f_2cf36",
+      "0x43864   f_43864",
+      "0x295E2   f_295e2",
+      "0x2B276   f_2b276",
+      "0xBBF8    f_bbf8"
+    ]
+  },
+  "Keypad 5": {
+    "pc": "0x611A",
+    "state": "state      running",
+    "r0": [
+      "r0          0x02  (8 bits)"
+    ],
+    "er0": "0000919e  30 fc                                             |0.|",
+    "bt": [
+      "PC        SYMBOL",
+      "0x60DA    f_60da",
+      "0x26C64   f_26c64",
+      "0x2CF36   f_2cf36",
+      "0x43864   f_43864",
+      "0x295E2   f_295e2",
+      "0x2B276   f_2b276",
+      "0xBBF8    f_bbf8"
+    ]
+  },
+  "Escape": {
+    "pc": "0x611A",
+    "state": "state      running",
+    "r0": [
+      "r0          0x02  (8 bits)"
+    ],
+    "er0": "0000919e  30 fc                                             |0.|",
+    "bt": [
+      "PC        SYMBOL",
+      "0x60DA    f_60da",
+      "0x26C64   f_26c64",
+      "0x2CF36   f_2cf36",
+      "0x43864   f_43864",
+      "0x2B276   f_2b276",
+      "0xBBF8    f_bbf8"
+    ]
+  },
+  "Home": {
+    "pc": "0x611A",
+    "state": "state      running",
+    "r0": [
+      "r0          0x02  (8 bits)"
+    ],
+    "er0": "0000919e  24 fc                                             |$.|",
+    "bt": [
+      "PC        SYMBOL",
+      "0x60DA    f_60da",
+      "0x26C64   f_26c64",
+      "0x2CF36   f_2cf36",
+      "0x3DE7E   f_3de7e",
+      "0x37BD8   f_37bd8",
+      "0x25232   f_25232"
+    ]
+  }
+}

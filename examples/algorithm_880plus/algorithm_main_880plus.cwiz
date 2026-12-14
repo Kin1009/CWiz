@@ -1,0 +1,221 @@
+// main.cwiz — reimplementation of the fx-92/CY-23D "Algorithm" app as an
+// fx-580VN X CWiz mode-D app (slot 13, on-screen key D / physical sin).
+//
+// Entry:  "Press [OPTN] to create an algorithm."  OPTN opens the editor.
+// Editor: 1:Move  2:Turn  3:Direction  4:Go to x,y (the four donor commands).
+//         Up/Down select, digits 1-4 insert (or edit the selected line),
+//         EXE runs, DEL deletes the selected line, AC clears the program.
+// Argument entry: type digits, (-) toggles sign, EXE advances/commits,
+//         DEL backspaces, AC cancels.
+
+#for 880
+#cwapp 14 "Algorithm" algo_icon.png
+
+#include "algo_mem_880plus.cwiz"
+#include "algo_program_880plus.cwiz"
+#include "algo_turtle_880plus.cwiz"
+#include "algo_ui_880plus.cwiz"
+
+// The compiler maps K_AC to 34 (the physical x^ key).  Physical AC is KI2/KO4,
+// scan index 29, so use the matrix-derived value as mathapp does.
+#define K_AC_MATRIX 29
+
+int view;
+int cursor;
+int top;
+int guard;
+int prev_key;
+int last_key;
+int edit_cmd;
+int edit_a1;
+int edit_a2;
+int edit_neg;
+int edit_neg_saved;
+int edit_stage;
+int edit_index;
+int is_edit;
+
+// Physical key -> digit.  K_1..K_9 are not contiguous scan indices.
+int digit_key(int k) {
+    if (k == K_0) { return 0; }
+    if (k == K_1) { return 1; }
+    if (k == K_2) { return 2; }
+    if (k == K_3) { return 3; }
+    if (k == K_4) { return 4; }
+    if (k == K_5) { return 5; }
+    if (k == K_6) { return 6; }
+    if (k == K_7) { return 7; }
+    if (k == K_8) { return 8; }
+    if (k == K_9) { return 9; }
+    return -1;
+}
+
+void adjust_top(void) {
+    int t = rb(ADDR_STATE + ST_TOP);
+    if (cursor < t) { t = cursor; }
+    if (cursor > t + 4) { t = cursor - 4; }
+    if (t < 0) { t = 0; }
+    top = t;
+    wb(ADDR_STATE + ST_TOP, top);
+}
+
+void publish(int last_cmd) {
+    publish_state(view, cursor, last_cmd, turtle_x, turtle_y, turtle_h,
+                  turtle_steps, turtle_error, edit_stage, edit_cmd,
+                  top, last_key);
+}
+
+void run_and_done(void) {
+    view = VIEW_DONE;
+    run_program();
+    draw_done(rb(ADDR_STATE + ST_ERROR), rb(ADDR_STATE + ST_STEPS));
+}
+
+void start_edit(int cmd) {
+    int n = prog_count();
+    edit_cmd = cmd;
+    edit_a1 = 0;
+    edit_a2 = 0;
+    edit_neg = 0;
+    edit_neg_saved = 0;
+    edit_stage = 0;
+    edit_index = cursor;
+    is_edit = (cursor < n);
+    view = VIEW_ARG;
+}
+
+void commit_arg(void) {
+    int a1 = edit_neg_saved ? (0 - edit_a1) : edit_a1;
+    int a2 = edit_neg ? (0 - edit_a2) : edit_a2;
+    if (is_edit) {
+        prog_replace(edit_index, edit_cmd, a1, a2);
+    } else {
+        if (prog_insert(cursor, edit_cmd, a1, a2)) { cursor = cursor + 1; }
+    }
+    view = VIEW_EDITOR;
+    adjust_top();
+}
+
+void handle_key(int k) {
+    int d;
+    int n;
+    if (k == K_HOME) { exit(); }
+    if (guard) { guard = 0; return; }
+    if (k == K_SHIFT) { return; }
+    last_key = k;
+
+    if (view == VIEW_PROMPT) {
+        if (k == K_TOOLS) { view = VIEW_EDITOR; }
+        else if (k == K_EXE) { run_and_done(); }
+        return;
+    }
+
+    if (view == VIEW_EDITOR) {
+        n = prog_count();
+        if (k == K_UP) {
+            if (cursor > 0) { cursor = cursor - 1; }
+            adjust_top();
+            return;
+        }
+        if (k == K_DOWN) {
+            if (cursor < n) { cursor = cursor + 1; }
+            adjust_top();
+            return;
+        }
+        if (k == K_LEFT) { view = VIEW_PROMPT; return; }
+        if (k == K_TOOLS) { view = VIEW_PROMPT; return; }
+        d = digit_key(k);
+        if (d >= 1 && d <= 4) { start_edit(d); return; }
+        if (k == K_EXE) { run_and_done(); return; }
+        if (k == K_DEL) {
+            if (cursor < n) {
+                prog_delete(cursor);
+                if (cursor >= prog_count() && cursor > 0) { cursor = cursor - 1; }
+                adjust_top();
+            }
+            return;
+        }
+        if (k == K_AC_MATRIX) {
+            prog_clear();
+            cursor = 0;
+            top = 0;
+            wb(ADDR_STATE + ST_TOP, 0);
+            return;
+        }
+        return;
+    }
+
+    if (view == VIEW_ARG) {
+        if (k == K_AC_MATRIX) { view = VIEW_EDITOR; return; }
+        if (k == K_DEL) {
+            if (edit_stage == 0) { edit_a1 = edit_a1 / 10; }
+            else { edit_a2 = edit_a2 / 10; }
+            return;
+        }
+        if (k == K_NEG) { edit_neg = 1 - edit_neg; return; }
+        d = digit_key(k);
+        if (d >= 0) {
+            if (edit_stage == 0) { edit_a1 = edit_a1 * 10 + d; }
+            else { edit_a2 = edit_a2 * 10 + d; }
+            return;
+        }
+        if (k == K_EXE) {
+            if (edit_cmd == CMD_GOTO && edit_stage == 0) {
+                edit_neg_saved = edit_neg;
+                edit_neg = 0;
+                edit_stage = 1;
+                return;
+            }
+            commit_arg();
+            return;
+        }
+        return;
+    }
+
+    // VIEW_RUN / VIEW_DONE: any ordinary key returns to the editor; AC goes
+    // back to the prompt.
+    if (k == K_AC_MATRIX) { view = VIEW_PROMPT; }
+    else { view = VIEW_EDITOR; }
+}
+
+void main(void) {
+    buffered(1);
+    prog_clear();
+    view = VIEW_PROMPT;
+    cursor = 0;
+    top = 0;
+    guard = 1;
+    prev_key = -1;
+    last_key = -1;
+    edit_cmd = 0;
+    edit_stage = 0;
+    edit_neg = 0;
+    edit_neg_saved = 0;
+    turtle_x = 96;
+    turtle_y = 31;
+    turtle_h = 0;
+    turtle_steps = 0;
+    turtle_error = 0;
+    wb(ADDR_STATE + ST_TOP, 0);
+    wb(ADDR_STATE + ST_CURSOR, 0);
+    draw_prompt();
+    while (1) {
+        int k = key();
+        // Clear modifier icons the firmware key helper may have raised,
+        // including on iterations that bail out before drawing.
+        mask_status();
+        if (k < 0) { prev_key = -1; delay(1); continue; }
+        if (k == prev_key) { delay(1); continue; }
+        prev_key = k;
+        handle_key(k);
+        publish(rb(ADDR_STATE + ST_LAST_CMD));
+        if (view == VIEW_PROMPT) { draw_prompt(); }
+        else if (view == VIEW_EDITOR) { draw_editor(); }
+        else if (view == VIEW_ARG) {
+            draw_arg(edit_cmd, edit_stage, edit_a1, edit_a2, edit_neg);
+        }
+        // VIEW_DONE keeps the turtle drawing already on the LCD.
+        mask_status();
+        delay(1);
+    }
+}
