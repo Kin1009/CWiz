@@ -11,8 +11,22 @@
 
 #define PIN_RESERVED 1
 #if PIN_RESERVED
-#avoidmem 0xC600 0xC6FF
+#avoidmem 0xC000 0xC0FF
+#avoidmem 0xC600 0xC9FF
 #endif
+
+// 26 variables A-Z, each a 14-byte BCD float in the evaluator's format.
+#define ADDR_VARS   0xC000
+#define VAR_STRIDE  16
+
+// Literal-expression token pool: 20 lines x 2 args x 24 bytes.
+#define ADDR_TOKENS  0xC700
+#define TOK_STRIDE   16
+
+// Block metadata per line: [kind, level, aux, 0].
+// kind: 0 none, 1 Repeat, 2 Until, 3 IfThen, 4 IfElse, 5 Else, 6 End.
+#define ADDR_META   0xC980
+#define META_STRIDE 4
 
 // Program store: byte 0 = line count, then LINE_STRIDE bytes per line.
 //   [cmd, arg1 low, arg1 high, arg2 low, arg2 high]

@@ -1,0 +1,3 @@
+# fx-880BTG PLUS eval shim test
+#nosharedruntime
+shimtest.cwiz

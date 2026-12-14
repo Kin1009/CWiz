@@ -18,10 +18,32 @@ int prog_count(void) { return rb(ADDR_PROG); }
 
 int line_addr(int i) { return ADDR_PROG + 1 + i * LINE_STRIDE; }
 
+int tok_addr(int i, int which) {
+    return ADDR_TOKENS + i * TOK_STRIDE * 2 + which * TOK_STRIDE;
+}
+
+// Store/load a NUL-terminated token string for one command argument.
+void prog_set_tokens(int i, int which, int src) {
+    int a = tok_addr(i, which);
+    int j;
+    for (j = 0; j < TOK_STRIDE; j = j + 1) { wb(a + j, rb(src + j)); }
+}
+void prog_get_tokens(int i, int which, int dst) {
+    int a = tok_addr(i, which);
+    int j;
+    for (j = 0; j < TOK_STRIDE; j = j + 1) { wb(dst + j, rb(a + j)); }
+}
+int prog_has_tokens(int i, int which) {
+    return rb(tok_addr(i, which)) != 0;
+}
+
 void prog_clear(void) {
     int i;
     for (i = 0; i <= MAX_LINES * LINE_STRIDE; i = i + 1) {
         wb(ADDR_PROG + i, 0);
+    }
+    for (i = 0; i < MAX_LINES * TOK_STRIDE * 2; i = i + 1) {
+        wb(ADDR_TOKENS + i, 0);
     }
     wb(ADDR_STATE + ST_COUNT, 0);
 }

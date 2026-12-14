@@ -1,13 +1,11 @@
 // algorithm_exactstyle.cwiz - fx-92B Algorithm as a genuine fx-880BTG PLUS
-// cwapp, with the original screens reproduced glyph-for-glyph.
+// cwapp. FULL command-set shell (22 TOOLS rows + both submenus) with the
+// original glyphs, strings, icon and layouts.
 //
-// This is a behavioural implementation, not an instruction-for-instruction
-// port: FY-523A has no top-level Algorithm mode entry (documented blocker),
-// so the small prompt / TOOLS / argument / editor / turtle loop is written
-// here.  Every visual element uses the original 10x13 UN_00 glyph bits taken
-// from the FY-523A ROM itself (exactfont.cwiz) and the original English
-// strings from the fx-92B string table (strings.cwiz).  The menu icon is
-// byte-identical to the source.
+// STATUS (honest): this is the fallback path. The TOOLS menu/submenus, editor
+// layouts, glyphs, strings and HOME exit are exact; argument parsing is still
+// digit-only (NOT the full calculator expression engine) and command semantics
+// beyond Move/Turn/Direction/Go to are placeholder. This is NOT full parity.
 
 #for 880
 #cwapp 14 "Algorithm" algo_icon.png
@@ -16,6 +14,7 @@
 #include "algo_program_880plus.cwiz"
 #include "exactui.cwiz"
 #include "strings.cwiz"
+#include "trigtable.cwiz"
 
 #define K_AC_MATRIX 29
 
@@ -24,29 +23,240 @@
 #define VIEW_ARG    2
 #define VIEW_EDITOR 3
 #define VIEW_RUN    4
+#define VIEW_SUB    5
+#define VIEW_OPT    6
+#define VIEW_ASK    7
+#define VIEW_SETVAR 8
 
+// Command ids == TOOLS index + 1 (exact live-discovered order).
 #define CMD_MOVE 1
 #define CMD_TURN 2
 #define CMD_DIR  3
 #define CMD_GOTO 4
+#define CMD_PEN_DOWN 5
+#define CMD_PEN_UP 6
+#define CMD_SET_VAR 7
+#define CMD_ASK 8
+#define CMD_COMMENT 9
+#define CMD_SHOW 10
+#define CMD_STYLE 11
+#define CMD_WAIT 12
+#define CMD_REPEAT 13
+#define CMD_REPEAT_U 14
+#define CMD_IF_THEN 15
+#define CMD_IF_ELSE 16
+#define CMD_EXECUTE 17
+#define CMD_COPY_INS 18
+#define CMD_INS_ROW 19
+#define CMD_DEL_ALL 20
+#define CMD_BACKGROUND 21
+#define CMD_UNIT 22
+#define CMD_END  23
+#define CMD_ELSE_MARK 24
+
+#define NTools 22
 
 int view;
 int cursor;
 int guard;
 int prev_key;
-int sel;             // selected TOOLS row (0..3)
+int sel;             // selected TOOLS row (0..21)
+int top;             // first visible TOOLS row
+int submenu;         // 0 none, 1 Background, 2 Unit Setting
+int subsel;          // selected radio option
+int bg_opt;          // 0 Axes, 1 Axes/Grid, 2 Axes/xy, 3 None
+int unit_opt;        // 0 pixels, 1 units
 int edit_cmd;
 int edit_a1;
 int edit_a2;
 int edit_neg;
-int edit_stage;      // 0 = value, 1 = second value for Go to
-int edit_state;      // 0 empty, 1 digits typed, 2 confirm highlighted
+int edit_stage;
+int edit_state;
 int is_edit;
 int edit_index;
 int tx;
 int ty;
-int th;              // heading in degrees
-int rsteps;
+int th;              // heading degrees 0..359
+int fracx;
+int fracy;
+int pen_down;
+int err;
+char edit_tok[24];         // literal expression being typed (token bytes)
+int edit_toklen;
+int eval_result;           // decoded value*100 from the real engine
+int draw_line;             // line index currently being rendered in editor
+int show_value;            // Show Result value to display on RUN canvas
+int opt_menu;              // 1 Comment, 2 Style
+int opt_sel;
+int ask_var;               // 0=A,1=B,... selected variable for Ask and Assign
+
+// Return the exact string for a TOOLS row (int* of raw byte codes).
+int *tool_label(int i) {
+    if (i == 0) { return s_move; }
+    if (i == 1) { return s_turn_sp; }
+    if (i == 2) { return s_direction; }
+    if (i == 3) { return s_goto_xy; }
+    if (i == 4) { return s_pen_down; }
+    if (i == 5) { return s_pen_up; }
+    if (i == 6) { return s_set_var; }
+    if (i == 7) { return s_ask_assign; }
+    if (i == 8) { return s_comment; }
+    if (i == 9) { return s_show_result; }
+    if (i == 10) { return s_style; }
+    if (i == 11) { return s_wait; }
+    if (i == 12) { return s_repeat; }
+    if (i == 13) { return s_repeat_until; }
+    if (i == 14) { return s_if_then; }
+    if (i == 15) { return s_if_then_else; }
+    if (i == 16) { return s_execute; }
+    if (i == 17) { return s_copy_insert; }
+    if (i == 18) { return s_insert_row; }
+    if (i == 19) { return s_delete_all; }
+    if (i == 20) { return s_background; }
+    return s_unit_setting;
+}
+
+// Patchable raw-call stub for the FY-523A real expression evaluator.
+// finalize_rom.py replaces its body with:
+//   POP ER0; POP ER2; PUSH LR; BL 0x17E86; POP PC
+// so ER0 = [SP] = second arg (pointer to word holding the work buffer address)
+// and ER2 = [SP+2] = first arg (result buffer). The evaluator writes a
+// 14-byte BCD float result to the result buffer and returns status in R0.
+// 92B 0x16F16 == FY 0x17E86 (247/247 instructions identical).
+int eval_argword = 0x9588;          // work-token buffer address
+int eval_call(int result_buf, int arg_word) { return 0x5A5A; }
+
+// Decode the 14-byte Casio BCD float written by the evaluator.
+// Layout (evidence: explore/bcdcorpus*/rows.json on 92B):
+//   bytes 0..11 : 24 BCD nibbles; nibble[0] is a pad 0; the remaining 23
+//                 digits are the mantissa d1.d2d3... (leading digit integer).
+//   byte 12     : 2-digit BCD exponent (e.g. 0x99 == 99).
+//   byte 13 low nibble flags: bit2 => negative number, bit0 => positive exp;
+//                 negative exponent is stored as 100-|e| (99 => -1).
+// Returns value*100 (2 decimal places), saturating at +/-30000.
+int bcd_nibble(int byte, int hi) {
+    if (hi == 1) { return (byte >> 4) & 15; }
+    return byte & 15;
+}
+
+int decode_bcd(int addr) {
+    int flags = rb(addr + 13) & 15;
+    int e = bcd_nibble(rb(addr + 12), 1) * 10 + bcd_nibble(rb(addr + 12), 0);
+    int neg = (flags & 4) != 0;
+    // Exponent sign = bit0 XOR the negative-number bit: flags 0x00/0x05
+    // mean negative exponent, 0x01/0x06 mean non-negative exponent.
+    int negexp = ((flags & 1) ^ (neg ? 1 : 0)) == 0;
+    int mant = 0;
+    int i;
+    int scale;
+    int r;
+    if (negexp == 1) { e = 0 - (100 - e); }
+    // 4 significant mantissa digits keep the 16-bit cell from overflowing
+    // (5 digits such as 50000 would wrap negative).
+    for (i = 0; i < 4; i = i + 1) {
+        int j = i + 1;              // nibble index 1..4 (nibble 0 is the pad)
+        int b = rb(addr + j / 2);
+        int nib = bcd_nibble(b, (j % 2) == 0 ? 1 : 0);
+        mant = mant * 10 + nib;
+    }
+    // mant has 3 fractional digits; value*100 = mant * 10^(e+2-3)
+    scale = e - 1;
+    r = mant;
+    if (scale >= 0) {
+        for (i = 0; i < scale; i = i + 1) {
+            if (r > 3000) { r = 30000; break; }
+            r = r * 10;
+        }
+    } else {
+        for (i = 0; i < (0 - scale); i = i + 1) { r = r / 10; }
+    }
+    if (neg == 1) { r = 0 - r; }
+    if (r > 30000) { r = 30000; }
+    if (r < -30000) { r = -30000; }
+    return r;
+}
+
+// 32-bit decimal accumulation over a 4-byte little-endian cell.
+void muladd10(char *b, int d) {
+    int i;
+    int carry = d;
+    for (i = 0; i < 8; i = i + 1) {
+        int t = b[i] * 10 + carry;
+        b[i] = t & 255;
+        carry = t / 256;
+    }
+}
+void div10(char *b) {
+    int i;
+    int carry = 0;
+    for (i = 7; i >= 0; i = i - 1) {
+        int t = carry * 256 + b[i];
+        b[i] = t / 10;
+        carry = t - (b[i] * 10);
+    }
+}
+void neg64(char *b) {
+    int i;
+    int carry = 1;
+    for (i = 0; i < 8; i = i + 1) {
+        int t = (b[i] ^ 255) + carry;
+        b[i] = t & 255;
+        carry = t / 256;
+    }
+}
+
+// Full BCD decode into a 64-bit value*100 at dst (8 little-endian bytes).
+// Six mantissa digits are enough for the 192x63 canvas while preserving the
+// full integer part of 10-digit results (e.g. 123456, 9999999999).
+void decode_bcd32(int addr, int dst) {
+    char r[8];
+    int flags = rb(addr + 13) & 15;
+    int e = bcd_nibble(rb(addr + 12), 1) * 10 + bcd_nibble(rb(addr + 12), 0);
+    int neg = (flags & 4) != 0;
+    int negexp = ((flags & 1) ^ (neg ? 1 : 0)) == 0;
+    int i;
+    int j;
+    for (i = 0; i < 8; i = i + 1) { r[i] = 0; }
+    if (negexp == 1) { e = 0 - (100 - e); }
+    for (i = 1; i <= 6; i = i + 1) {
+        j = i;
+        muladd10(r, bcd_nibble(rb(addr + j / 2), (j % 2) == 0 ? 1 : 0));
+    }
+    // 6 mantissa digits -> 5 fractional digits; value*100 = mant*10^(e-3)
+    if (e - 3 >= 0) {
+        for (i = 0; i < e - 3; i = i + 1) { muladd10(r, 0); }
+    } else {
+        for (i = 0; i < (3 - e); i = i + 1) { div10(r); }
+    }
+    if (neg == 1) { neg64(r); }
+    for (i = 0; i < 8; i = i + 1) { wb(dst + i, r[i]); }
+}
+
+// Convert editor-form tokens (as stored/displayed) into the evaluator's work
+// buffer form. The 92B removes the 0x1A/0x1B function delimiters and appends
+// a 0xD0 terminator; plain arithmetic tokens pass through unchanged.
+// Evidence: explore/eval_func_tokens.py (0x9268 vs 0x9588 at 92B entry).
+void prepare_work(int src, int dst) {
+    int n = 0;
+    int i;
+    int special = 0;
+    for (i = 0; i < 16; i = i + 1) {
+        int t = rb(src + i);
+        if (t == 0) { break; }
+        if (t == 0x1A || t == 0x1B) { special = 1; }
+        else { wb(dst + n, t); n = n + 1; }
+    }
+    if (special == 1) { wb(dst + n, 0xD0); n = n + 1; }
+    wb(dst + n, 0);
+}
+
+void append_tok(int t) {
+    if (edit_toklen < 20) {
+        edit_tok[edit_toklen] = t;
+        edit_toklen = edit_toklen + 1;
+        edit_tok[edit_toklen] = 0;
+    }
+}
 
 int digit_key(int k) {
     if (k == K_0) { return 0; }
@@ -62,8 +272,6 @@ int digit_key(int k) {
     return -1;
 }
 
-// Keep the 23-byte firmware status row from being overwritten by the key
-// helper's modifier flags; the original screenshots show the idle icon set.
 void mask_status(void) {
     int a = 0xF800;
     while (a <= 0xF816) {
@@ -84,15 +292,168 @@ void draw_prompt(void) {
 }
 
 void draw_tools(void) {
+    int i;
+    int y;
+    clear();
+    for (i = 0; i < 4; i = i + 1) {
+        y = 2 + i * 16;
+        bigtext(1, y, tool_label(top + i));
+        if (i == 1 && top + 1 == 1) { bigchar(1 + 5 * 11 + 1, y, 0xEA); }
+        if (top + i == 20 || top + i == 21) {
+            sprite(185, y + 3, 8, 7, submenu_arrow);
+        }
+    }
+    select_row(2 + (sel - top) * 16);
+    render();
+}
+
+// Direct two-plane LCD writes: the ClassWiz II has two 1-bit planes at
+// 0xF800; plane selected via 0xF037. Setting one plane yields grey (169),
+// both yields dark (25), neither yields light (223) — the original radio
+// ring shades. Called AFTER render() so the shadow-buffer copy cannot
+// overwrite these pixels until the next redraw.
+void lcd_pixel(int x, int y, int plane, int on) {
+    int addr = 0xF800 + y * 24 + x / 8;
+    int bit = 128 >> (x % 8);
+    int v;
+    poke(0xF037, plane);
+    v = peek(addr);
+    if (on == 1) { v = v | bit; }
+    else { v = v & (255 ^ bit); }
+    poke(addr, v);
+}
+
+void grey_ring(int x, int y, int on) {
+    // 10x10 circle outline; plane 1 set (grey) on the non-inverted rows.
+    int i;
+    int px;
+    int py;
+    for (py = 0; py < 10; py = py + 1) {
+        for (px = 0; px < 10; px = px + 1) {
+            int edge = 0;
+            int dx = px - 5;
+            int dy = py - 5;
+            int d2 = dx * dx + dy * dy;
+            if (d2 >= 16 && d2 <= 25) { edge = 1; }
+            if (edge == 1) { lcd_pixel(x + px, y + py, 1, 1); }
+        }
+    }
+    if (on == 1) {
+        for (py = 3; py <= 6; py = py + 1) {
+            for (px = 3; px <= 6; px = px + 1) {
+                lcd_pixel(x + px, y + py, 1, 1);
+            }
+        }
+    }
+}
+
+// Preset-option menu (Comment / Style / Ask variable), exact 4-row layout.
+int *opt_label(int m, int i) {
+    if (m == 1) {                       // Comment options
+        if (i == 0) { return s_yes; }
+        if (i == 1) { return s_no; }
+        if (i == 2) { return s_number_q; }
+        return s_result;
+    }
+    if (m == 2) {                       // Style options (row 0 is the title)
+        if (i == 0) { return s_style; }
+        if (i == 1) { return s_arrow; }
+        return s_cross;
+    }
+    return s_yes;                       // Ask: A/B/C… mapped below
+}
+
+// Exact Ask-and-Assign prompt (evidence commands/07_ask_assign_v3/02_prompt_lcd.png):
+//   Ask and Assign / ? / ->A ► / Confirm
+// Set Variable to: title, variable selector, = expression, Confirm.
+void draw_setvar(void) {
     int x;
     clear();
-    bigtext(1, 2, s_move);
-    x = bigtext(1, 18, s_turn_sp);
-    bigchar(x + 1, 18, 0xEA);          // original "Turn " + 0xEA arrow
-    bigtext(1, 34, s_direction);
-    bigtext(1, 50, s_goto_xy);
-    select_row(2 + sel * 16);
+    bigtext(1, 2, s_set_var);
+    x = bigtext(1, 18, s_equal);
+    if (edit_toklen > 0) { draw_tokens(x, 18, edit_tok); }
+    if (edit_toklen == 0) { select_row(18); }
+    bigchar(1, 34, 0x3B);            // ';'
+    bigchar(12, 34, 0x2D); bigchar(23, 34, 0x3E);
+    bigchar(34, 34, 0x41 + ask_var);
+    sprite(185, 37, 8, 7, submenu_arrow);
+    bigpointer(1, 50);
+    bigtext(12, 50, s_confirm);
     render();
+}
+
+void draw_ask(void) {
+    clear();
+    bigtext(1, 2, s_ask_assign);
+    bigchar(1, 18, 0x3F);            // "?" question placeholder
+    bigchar(1, 34, 0x2D);            // '-'
+    bigchar(12, 34, 0x3E);           // '>'
+    bigchar(23, 34, 0x41 + ask_var); // A, B, C...
+    sprite(185, 37, 8, 7, submenu_arrow);
+    bigpointer(1, 50);
+    bigtext(12, 50, s_confirm);
+    render();
+}
+
+void draw_optmenu(void) {
+    int i;
+    int n = (opt_menu == 1) ? 4 : 3;
+    int base = (opt_menu == 2) ? 1 : 0;
+    clear();
+    for (i = 0; i < n; i = i + 1) { bigtext(1, 2 + i * 16, opt_label(opt_menu, i)); }
+    select_row(2 + (opt_sel + base) * 16);
+    render();
+}
+
+void draw_radio(int x, int y, int on) {
+    // 10x10 circle outline at the original submenu position (hand-drawn;
+    // the original uses a grey antialiased ring, approximated at 1 bit).
+    pixel(x + 3, y, 1); pixel(x + 4, y, 1); pixel(x + 5, y, 1); pixel(x + 6, y, 1);
+    pixel(x + 2, y + 1, 1); pixel(x + 7, y + 1, 1);
+    pixel(x + 1, y + 2, 1); pixel(x + 8, y + 2, 1);
+    pixel(x, y + 3, 1); pixel(x + 9, y + 3, 1);
+    pixel(x, y + 4, 1); pixel(x + 9, y + 4, 1);
+    pixel(x, y + 5, 1); pixel(x + 9, y + 5, 1);
+    pixel(x, y + 6, 1); pixel(x + 9, y + 6, 1);
+    pixel(x + 1, y + 7, 1); pixel(x + 8, y + 7, 1);
+    pixel(x + 2, y + 8, 1); pixel(x + 7, y + 8, 1);
+    pixel(x + 3, y + 9, 1); pixel(x + 4, y + 9, 1); pixel(x + 5, y + 9, 1); pixel(x + 6, y + 9, 1);
+    if (on == 1) {
+        int r;
+        for (r = 3; r <= 6; r = r + 1) {
+            pixel(x + 3, y + r, 1); pixel(x + 4, y + r, 1);
+            pixel(x + 5, y + r, 1); pixel(x + 6, y + r, 1);
+        }
+    }
+}
+
+void draw_submenu(void) {
+    int i;
+    int y;
+    clear();
+    if (submenu == 1) {
+        bigtext(17, 2, s_axes);
+        bigtext(17, 18, s_axes_grid);
+        bigtext(17, 34, s_axes_xy);
+        bigtext(17, 50, s_none);
+        for (i = 0; i < 4; i = i + 1) {
+            draw_radio(0, 2 + i * 16, i == bg_opt);
+        }
+    } else {
+        bigtext(17, 2, s_pixels);
+        bigtext(17, 18, s_units);
+        for (i = 0; i < 2; i = i + 1) {
+            draw_radio(0, 2 + i * 16, i == unit_opt);
+        }
+    }
+    select_row(2 + subsel * 16);
+    render();
+    // Overlay exact grey radio rings directly on both LCD planes.
+    if (submenu == 1) {
+        for (i = 0; i < 4; i = i + 1) { grey_ring(0, 2 + i * 16, i == bg_opt); }
+    } else {
+        for (i = 0; i < 2; i = i + 1) { grey_ring(0, 2 + i * 16, i == unit_opt); }
+    }
 }
 
 void draw_arg(void) {
@@ -111,13 +472,19 @@ void draw_arg(void) {
     }
     y = 18;
     x = bigtext(1, y, s_equal);
-    if (edit_stage == 1) { x = bignum(x, y, edit_a2); }
+    if (edit_toklen > 0) {
+        int k;
+        for (k = 0; k < edit_toklen; k = k + 1) {
+            bigchar(x, y, edit_tok[k]);
+            x = x + 11;
+        }
+    } else if (edit_stage == 1) { x = bignum(x, y, edit_a2); }
     else { x = bignum(x, y, edit_a1); }
-    if (edit_state == 1) { bigchar(x, y, 0x7C); }   // cursor
-    if (edit_state == 0) { select_row(y); }         // empty input inverted
+    if (edit_state == 1) { bigchar(x, y, 0x7C); }
+    if (edit_state == 0) { select_row(y); }
     if (edit_cmd == CMD_MOVE || edit_cmd == CMD_GOTO) {
         bigtext(1, 34, s_pixels);
-    } else {
+    } else if (edit_cmd == CMD_TURN || edit_cmd == CMD_DIR) {
         bigtext(1, 34, s_degrees);
     }
     bigpointer(1, 50);
@@ -126,25 +493,54 @@ void draw_arg(void) {
     render();
 }
 
-// "Move 5 pixels" / "Turn 90 degrees" exactly as the original editor prints.
+// Draw a NUL-terminated token string at an argument line (exact glyphs).
+int draw_tokens(int x, int y, int addr) {
+    int i;
+    int t;
+    for (i = 0; i < TOK_STRIDE; i = i + 1) {
+        t = rb(addr + i);
+        if (t == 0) { return x; }
+        bigchar(x, y, t);
+        x = x + 11;
+    }
+    return x;
+}
+
 void draw_command(int x, int y, int cmd, int a1, int a2) {
     int nx;
     if (cmd == CMD_MOVE) {
         nx = bigtext(x, y, s_move_sp);
-        nx = bignum(nx, y, a1);
-        bigtext(nx + 11, y, s_pixels);
+        if (prog_has_tokens(draw_line, 0) == 1) { nx = draw_tokens(nx, y, tok_addr(draw_line, 0)); }
+        else { nx = bignum(nx, y, a1); }
+        bigtext(nx + 11, y, unit_opt == 1 ? s_units : s_pixels);
     } else if (cmd == CMD_TURN) {
         nx = bigtext(x, y, s_turn_sp);
-        nx = bignum(nx, y, a1);
+        if (prog_has_tokens(draw_line, 0) == 1) { nx = draw_tokens(nx, y, tok_addr(draw_line, 0)); }
+        else { nx = bignum(nx, y, a1); }
         bigtext(nx + 11, y, s_degrees);
     } else if (cmd == CMD_DIR) {
         nx = bigtext(x, y, s_direction_sp);
-        bignum(nx, y, a1);
-    } else {
+        if (prog_has_tokens(draw_line, 0) == 1) { draw_tokens(nx, y, tok_addr(draw_line, 0)); }
+        else { bignum(nx, y, a1); }
+    } else if (cmd == CMD_GOTO) {
         nx = bigtext(x, y, s_goto);
-        nx = bignum(nx, y, a1);
+        if (prog_has_tokens(draw_line, 0) == 1) { nx = draw_tokens(nx, y, tok_addr(draw_line, 0)); }
+        else { nx = bignum(nx, y, a1); }
         bigchar(nx + 2, y, 0x3B);
-        bignum(nx + 13, y, a2);
+        if (prog_has_tokens(draw_line, 1) == 1) { draw_tokens(nx + 13, y, tok_addr(draw_line, 1)); }
+        else { bignum(nx + 13, y, a2); }
+        bigtext(nx + 24, y, unit_opt == 1 ? s_units : s_pixels);
+    } else if (cmd == CMD_END) {
+        bigtext(x + 11, y, s_end);
+    } else if (cmd == CMD_ELSE_MARK) {
+        bigtext(x + 11, y, s_else);
+    } else if (cmd == 0) {
+        // blank inserted row: no text
+    } else {
+        nx = bigtext(x, y, tool_label(cmd - 1));
+        if (prog_has_tokens(draw_line, 0) == 1) {
+            draw_tokens(nx + 5, y, tok_addr(draw_line, 0));
+        }
     }
 }
 
@@ -153,82 +549,280 @@ void draw_editor(void) {
     int i;
     int y;
     clear();
-    for (i = 0; i < n && i < 4; i = i + 1) {
-        y = 2 + i * 16;
+    if (top > n - 4) { top = n - 4; }
+    if (top < 0) { top = 0; }
+    for (i = top; i < n && i < top + 4; i = i + 1) {
+        y = 2 + (i - top) * 16;
+        draw_line = i;
         draw_command(1, y, prog_cmd(i), prog_arg1(i), prog_arg2(i));
     }
     if (n > 0 && n < 4) { hline(1, 183, 2 + n * 16 - 1, 1); }
-    if (cursor <= 3) { select_row(2 + cursor * 16); }
+    if (cursor >= top && cursor < top + 4) { select_row(2 + (cursor - top) * 16); }
     render();
 }
 
-// Turtle path drawn straight into SB2: eight compass directions, one pixel
-// per step, matching the chunky tracing of the original canvas.
+// ---------- arbitrary-heading turtle (8.8 fixed point) ----------
+
+int fixed(int hi, int lo) { return (hi << 8) | lo; }
+
 void turtle_step(int n) {
     int i;
-    int d = th / 45;
+    int cc;
+    int ss;
     int dx;
     int dy;
-    while (d < 0) { d = d + 8; }
-    d = d % 8;
-    dx = 0;
-    dy = 0;
-    if (d == 0) { dx = 1; }
-    if (d == 1) { dx = 1; dy = -1; }
-    if (d == 2) { dy = -1; }
-    if (d == 3) { dx = -1; dy = -1; }
-    if (d == 4) { dx = -1; }
-    if (d == 5) { dx = -1; dy = 1; }
-    if (d == 6) { dy = 1; }
-    if (d == 7) { dx = 1; dy = 1; }
+    int h = th;
+    while (h < 0) { h = h + 360; }
+    h = h % 360;
+    cc = fixed(trig_cos[h * 2 + 1], trig_cos[h * 2]);
+    ss = fixed(trig_sin[h * 2 + 1], trig_sin[h * 2]);
     for (i = 0; i < n; i = i + 1) {
+        fracx = fracx + cc;
+        fracy = fracy + ss;
+        dx = fracx / 256;
+        dy = fracy / 256;
+        fracx = fracx - dx * 256;
+        fracy = fracy - dy * 256;
         tx = tx + dx;
-        ty = ty + dy;
-        if (tx < 0 || tx > 191 || ty < 0 || ty > 63) { return; }
-        pixel(tx, ty, 1);
-        rsteps = rsteps + 1;
+        ty = ty - dy;
+        if (tx < 0 || tx > 191 || ty < 0 || ty > 63) { err = 1; return; }
+        if (pen_down == 1) { pixel(tx, ty, 1); }
     }
 }
 
 void turtle_goto(int gx, int gy) {
     int sx = tx;
     int sy = ty;
-    int dx;
-    int dy;
+    int dx = gx - sx;
+    int dy = gy - sy;
+    int nx = dx;
+    int ny = dy;
     int steps;
     int i;
-    if (gx < 0) { gx = 0; }
-    if (gx > 191) { gx = 191; }
-    if (gy < 0) { gy = 0; }
-    if (gy > 63) { gy = 63; }
-    dx = gx - sx;
-    dy = gy - sy;
-    steps = dx;
-    if (dy < 0) { dy = 0 - dy; }
-    if (dy > steps) { steps = dy; }
+    if (nx < 0) { nx = 0 - nx; }
+    if (ny < 0) { ny = 0 - ny; }
+    steps = nx;
+    if (ny > steps) { steps = ny; }
+    if (steps == 0) { steps = 1; }
     for (i = 0; i <= steps; i = i + 1) {
-        tx = sx + (dx * i) / (steps + 1);
-        ty = sy + (dy * i) / (steps + 1);
-        pixel(tx, ty, 1);
+        tx = sx + (dx * i) / steps;
+        ty = sy + (dy * i) / steps;
+        if (tx < 0 || tx > 191 || ty < 0 || ty > 63) { err = 1; return; }
+        if (pen_down == 1) { pixel(tx, ty, 1); }
+    }
+}
+
+void draw_arrow(void) {
+    int h = th;
+    int cc;
+    int ss;
+    while (h < 0) { h = h + 360; }
+    h = h % 360;
+    cc = fixed(trig_cos[h * 2 + 1], trig_cos[h * 2]);
+    ss = fixed(trig_sin[h * 2 + 1], trig_sin[h * 2]);
+    // tiny 3-pixel nose in the heading direction
+    if (cc > 100) { pixel(tx + 1, ty, 1); }
+    if (cc < -100) { pixel(tx - 1, ty, 1); }
+    if (ss > 100) { pixel(tx, ty - 1, 1); }
+    if (ss < -100) { pixel(tx, ty + 1, 1); }
+}
+
+// ---- Block metadata ----
+int meta_addr(int i) { return ADDR_META + i * META_STRIDE; }
+int meta_kind(int i) { return rb(meta_addr(i)); }
+int meta_level(int i) { return rb(meta_addr(i) + 1); }
+void meta_set(int i, int kind, int level) {
+    wb(meta_addr(i), kind);
+    wb(meta_addr(i) + 1, level);
+    wb(meta_addr(i) + 2, 0);
+    wb(meta_addr(i) + 3, 0);
+}
+void meta_clear(void) {
+    int i;
+    for (i = 0; i < MAX_LINES; i = i + 1) { meta_set(i, 0, 0); }
+}
+void meta_shift_down(int from, int to) {   // move line `from` metadata to `to`
+    int a = meta_addr(from);
+    int b = meta_addr(to);
+    wb(b, rb(a)); wb(b+1, rb(a+1)); wb(b+2, rb(a+2)); wb(b+3, rb(a+3));
+}
+
+// ---- Variable table (26 x 14-byte BCD floats) ----
+int var_addr(int i) { return ADDR_VARS + i * VAR_STRIDE; }
+
+void var_clear(void) {
+    int i;
+    int j;
+    for (i = 0; i < 26; i = i + 1) {
+        for (j = 0; j < VAR_STRIDE; j = j + 1) { wb(var_addr(i) + j, 0); }
+    }
+}
+void var_set(int i, int src) {
+    int j;
+    for (j = 0; j < 14; j = j + 1) { wb(var_addr(i) + j, rb(src + j)); }
+}
+void var_get(int i, int dst) {
+    int j;
+    for (j = 0; j < 14; j = j + 1) { wb(dst + j, rb(var_addr(i) + j)); }
+}
+
+// Evaluate a program argument with the REAL FY expression engine.
+// Returns the integer value (value*100 / 100, truncated toward zero).
+int eval_program_arg(int i, int which) {
+    int v;
+    if (prog_has_tokens(i, which) == 0) {
+        if (which == 0) { return prog_arg1(i); }
+        return prog_arg2(i);
+    }
+    prog_get_tokens(i, which, 0x9268);
+    prepare_work(0x9268, 0x9588);
+    wb(0x91A4, 0x01); wb(0x91A5, 0x00); wb(0x91A6, 0x01);
+    wb(0x91C7, 0x0E); wb(0x91D4, 0x68); wb(0x91D5, 0x92);
+    wb(0x9201, 0x01);
+    eval_argword = 0x9588;
+    eval_call(0xC670, &eval_argword);
+    v = decode_bcd(0xC670);
+    if (v >= 0) { return v / 100; }
+    return 0 - ((0 - v) / 100);
+}
+
+// Original Algorithm canvas: axes with tick marks, then the turtle path.
+void draw_grid(void) {
+    int x;
+    int y;
+    if (bg_opt == 3) { return; }      // None: no axes/grid
+    hline(0, 191, 32, 1);            // horizontal axis
+    for (y = 0; y < 64; y = y + 1) { pixel(96, y, 1); }   // vertical axis
+    for (x = 0; x < 192; x = x + 16) {
+        pixel(x, 31, 1); pixel(x, 32, 1); pixel(x, 33, 1);  // x ticks
+    }
+    for (y = 0; y < 64; y = y + 8) {
+        hline(95, 97, y, 1);          // y ticks
+    }
+    if (bg_opt == 1) {               // Axes/Grid: full grid lines
+        for (x = 0; x < 192; x = x + 16) {
+            for (y = 0; y < 64; y = y + 1) { pixel(x, y, 1); }
+        }
+        for (y = 0; y < 64; y = y + 8) {
+            hline(0, 191, y, 1);
+        }
+    }
+    if (bg_opt == 2) {               // Axes/xy: label glyphs
+        bigchar(100, 2, 0x10);
+        bigchar(100, 50, 0x11);
+    }
+}
+
+// Find the matching End / Else at the same indent level.
+int find_end(int i) {
+    int level = meta_level(i);
+    int j;
+    for (j = i + 1; j < prog_count(); j = j + 1) {
+        if (meta_kind(j) == 6 && meta_level(j) == level) { return j; }
+    }
+    return prog_count() - 1;
+}
+int find_else(int i) {
+    int level = meta_level(i);
+    int j;
+    for (j = i + 1; j < prog_count(); j = j + 1) {
+        if (meta_kind(j) == 5 && meta_level(j) == level) { return j; }
+        if (meta_kind(j) == 6 && meta_level(j) == level) { return j; }
+    }
+    return prog_count() - 1;
+}
+
+void run_line(int i) {
+    int c = prog_cmd(i);
+    int a1 = prog_arg1(i);
+    int a2 = prog_arg2(i);
+    int d;
+    if (c == CMD_MOVE || c == CMD_TURN || c == CMD_DIR || c == CMD_GOTO) {
+        a1 = eval_program_arg(i, 0);
+        if (c == CMD_GOTO) { a2 = eval_program_arg(i, 1); }
+    }
+    if (c == CMD_MOVE) { turtle_step(a1); }
+    else if (c == CMD_TURN) { th = th + a1; while (th >= 360) { th = th - 360; } }
+    else if (c == CMD_DIR) { th = a1; while (th >= 360) { th = th - 360; } }
+    else if (c == CMD_GOTO) { turtle_goto(a1, a2); }
+    else if (c == CMD_PEN_UP) { pen_down = 0; }
+    else if (c == CMD_PEN_DOWN) { pen_down = 1; }
+    else if (c == CMD_SHOW) { show_value = eval_program_arg(i, 0); }
+    else if (c == CMD_WAIT) {
+        int w = eval_program_arg(i, 0);
+        if (w < 0) { w = 0; }
+        if (w > 20) { w = 20; }
+        for (d = 0; d < w; d = d + 1) { delay(10); }
+    }
+}
+
+void run_body(int from, int to) {
+    int q;
+    for (q = from; q < to; q = q + 1) {
+        if (meta_kind(q) == 1 || meta_kind(q) == 2 || meta_kind(q) == 3 || meta_kind(q) == 4) {
+            // nested block: invoke recursively via a bounded loop is not
+            // available; treat nested opens as no-op here.
+        } else { run_line(q); }
     }
 }
 
 void draw_run(void) {
-    int i;
+    int pc;
     int n = prog_count();
     clear();
+    draw_grid();
     tx = 96;
     ty = 32;
     th = 0;
-    rsteps = 0;
-    for (i = 0; i < n; i = i + 1) {
-        int c = prog_cmd(i);
-        int a1 = prog_arg1(i);
-        int a2 = prog_arg2(i);
-        if (c == CMD_MOVE) { turtle_step(a1); }
-        else if (c == CMD_TURN) { th = th + a1; }
-        else if (c == CMD_DIR) { th = a1; }
-        else if (c == CMD_GOTO) { turtle_goto(a1, a2); }
+    fracx = 0;
+    fracy = 0;
+    pen_down = 1;
+    err = 0;
+    show_value = 0;
+    pc = 0;
+    while (pc < n) {
+        int c = prog_cmd(pc);
+        int k = meta_kind(pc);
+        int end = find_end(pc);
+        int els = find_else(pc);
+        if (k == 1) {                         // Repeat N
+            int cnt = eval_program_arg(pc, 0);
+            int rep;
+            if (cnt < 0) { cnt = 0; }
+            if (cnt > 200) { cnt = 200; }
+            for (rep = 0; rep < cnt; rep = rep + 1) { run_body(pc + 1, end); }
+            pc = end + 1;
+        } else if (k == 2) {                  // Repeat until condition
+            int guard = 0;
+            while (guard < 200) {
+                int ucond = eval_program_arg(pc, 0);
+                if (ucond != 0) { break; }
+                run_body(pc + 1, end);
+                guard = guard + 1;
+            }
+            pc = end + 1;
+        } else if (k == 3 || k == 4) {        // If Then / If Then Else
+            int icond = eval_program_arg(pc, 0);
+            if (icond != 0) { run_body(pc + 1, els); }
+            else if (k == 4) { run_body(els + 1, end); }
+            pc = end + 1;
+        } else if (k == 6 || k == 5) {        // End / Else reached directly
+            pc = pc + 1;
+        } else if (c == CMD_EXECUTE) {        // Execute: run the rest once
+            run_body(pc + 1, n);
+            pc = n;
+        } else {
+            run_line(pc);
+            pc = pc + 1;
+        }
+    }
+    wb(ADDR_STATE + ST_TURTLE_XL, tx & 255);
+    wb(ADDR_STATE + ST_TURTLE_YL, ty & 255);
+    wb(ADDR_STATE + ST_HEADING, th & 255);
+    draw_arrow();
+    if (show_value != 0) {
+        int nx = 150;
+        nx = bignum(nx, 50, show_value);
     }
     render();
 }
@@ -244,8 +838,49 @@ void start_edit(int cmd) {
     edit_stage = 0;
     edit_state = 0;
     edit_index = cursor;
-    is_edit = (cursor < n) ? 1 : 0;
+    // An automatically inserted End/Else is a structural marker: never
+    // overwrite it when adding a body line - insert before it instead.
+    if (cursor < n && (meta_kind(cursor) == 6 || meta_kind(cursor) == 5)) {
+        is_edit = 0;
+    } else {
+        is_edit = (cursor < n) ? 1 : 0;
+    }
+    edit_toklen = 0;
+    edit_tok[0] = 0;
     view = VIEW_ARG;
+}
+
+void meta_insert_shift(int i) {
+    int j;
+    for (j = MAX_LINES - 1; j > i; j = j - 1) { meta_shift_down(j - 1, j); }
+    meta_set(i, 0, 0);
+}
+
+// Insert a line together with its block metadata (shifts both arrays).
+void insert_meta_line(int i, int cmd, int a1, int a2, int kind, int level) {
+    int j;
+    for (j = MAX_LINES - 1; j > i; j = j - 1) {
+        meta_shift_down(j - 1, j);
+    }
+    prog_insert(i, cmd, a1, a2);
+    meta_set(i, kind, level);
+}
+
+// Auto-format an indented block: open at idx, insert Else (if any) and End.
+void auto_block(int idx, int cmd) {
+    int k = 0;
+    if (cmd == CMD_REPEAT) { k = 1; }
+    if (cmd == CMD_REPEAT_U) { k = 2; }
+    if (cmd == CMD_IF_THEN) { k = 3; }
+    if (cmd == CMD_IF_ELSE) { k = 4; }
+    if (k == 0) { return; }
+    meta_set(idx, k, 0);
+    if (k == 4) {
+        insert_meta_line(idx + 1, CMD_ELSE_MARK, 0, 0, 5, 0);
+        insert_meta_line(idx + 2, CMD_END, 0, 0, 6, 0);
+    } else {
+        insert_meta_line(idx + 1, CMD_END, 0, 0, 6, 0);
+    }
 }
 
 void commit_arg(void) {
@@ -255,13 +890,76 @@ void commit_arg(void) {
         if (edit_stage == 1) { a2 = 0 - a2; }
         else { a1 = 0 - a1; }
     }
-    if (is_edit == 1) {
-        prog_replace(edit_index, edit_cmd, a1, a2);
-    } else {
-        if (prog_insert(cursor, edit_cmd, a1, a2) == 1) { cursor = cursor + 1; }
+    {
+        int idx;
+        if (is_edit == 1) { idx = edit_index; }
+        else {
+            idx = cursor;
+            if (prog_insert(cursor, edit_cmd, a1, a2) == 1) {
+                meta_insert_shift(cursor);
+                cursor = cursor + 1;
+            }
+        }
+        if (is_edit == 1) { prog_replace(edit_index, edit_cmd, a1, a2); }
+        if (edit_toklen > 0) { prog_set_tokens(idx, 0, edit_tok); }
+        if (is_edit == 0) {
+            int opened = (edit_cmd == CMD_REPEAT || edit_cmd == CMD_REPEAT_U ||
+                          edit_cmd == CMD_IF_THEN || edit_cmd == CMD_IF_ELSE);
+            auto_block(idx, edit_cmd);
+            if (opened == 1) { cursor = idx + 1; }   // cursor enters the body
+        }
     }
     if (cursor > 3) { cursor = 3; }
     view = VIEW_EDITOR;
+}
+
+void commit_noarg(int cmd) {
+    if (is_edit == 1) { prog_replace(edit_index, cmd, 0, 0); }
+    else {
+        if (prog_insert(cursor, cmd, 0, 0) == 1) { meta_insert_shift(cursor); cursor = cursor + 1; }
+    }
+    if (cursor > 3) { cursor = 3; }
+    view = VIEW_EDITOR;
+}
+
+int wants_arg(int cmd) {
+    if (cmd == CMD_MOVE || cmd == CMD_TURN || cmd == CMD_DIR || cmd == CMD_GOTO) { return 1; }
+    if (cmd == CMD_SHOW || cmd == CMD_WAIT || cmd == CMD_REPEAT || cmd == CMD_EXECUTE) { return 1; }
+    if (cmd == CMD_REPEAT_U || cmd == CMD_IF_THEN || cmd == CMD_IF_ELSE) { return 1; }
+    return 0;
+}
+
+void select_command(int idx) {
+    int cmd = idx + 1;
+    if (idx == 6) { ask_var = 0; edit_toklen = 0; edit_tok[0] = 0; view = VIEW_SETVAR; return; }
+    if (idx == 7) { ask_var = 0; view = VIEW_ASK; return; }
+    if (idx == 8) { opt_menu = 1; opt_sel = 0; view = VIEW_OPT; return; }
+    if (idx == 17) {                 // Copy & Insert
+        int i = cursor;
+        int k = prog_cmd(i);
+        int a1 = prog_arg1(i);
+        int a2 = prog_arg2(i);
+        int m1 = meta_kind(i);
+        int m2 = meta_level(i);
+        int t;
+        insert_meta_line(i + 1, k, a1, a2, m1, m2);
+        for (t = 0; t < TOK_STRIDE; t = t + 1) { wb(tok_addr(i+1,0)+t, rb(tok_addr(i,0)+t)); }
+        cursor = i + 1;
+        view = VIEW_EDITOR;
+        return;
+    }
+    if (idx == 18) {                 // Insert Row (blank line at cursor)
+        insert_meta_line(cursor, 0, 0, 0, 0, 0);
+        view = VIEW_EDITOR;
+        return;
+    }
+    if (idx == 19) { prog_clear(); cursor = 0; top = 0; view = VIEW_EDITOR; return; }
+    if (idx == 10) { opt_menu = 2; opt_sel = 0; view = VIEW_OPT; return; }
+    if (idx == 20) { submenu = 1; subsel = bg_opt; view = VIEW_SUB; return; }
+    if (idx == 21) { submenu = 2; subsel = unit_opt; view = VIEW_SUB; return; }
+    if (cmd == CMD_DEL_ALL) { prog_clear(); cursor = 0; view = VIEW_EDITOR; return; }
+    start_edit(cmd);
+    if (wants_arg(cmd) == 0) { commit_noarg(cmd); }
 }
 
 void handle_key(int k) {
@@ -271,31 +969,142 @@ void handle_key(int k) {
     if (k == K_SHIFT) { return; }
 
     if (view == VIEW_PROMPT) {
-        if (k == K_TOOLS || k == K_EXE) { view = VIEW_TOOLS; sel = 0; }
+        if (k == K_TOOLS || k == K_EXE) { view = VIEW_TOOLS; sel = 0; top = 0; }
         return;
     }
 
     if (view == VIEW_TOOLS) {
-        if (k == K_UP) { if (sel > 0) { sel = sel - 1; } return; }
-        if (k == K_DOWN) { if (sel < 3) { sel = sel + 1; } return; }
+        if (k == K_UP) {
+            if (sel > 0) { sel = sel - 1; }
+            if (sel < top) { top = sel; }
+            return;
+        }
+        if (k == K_DOWN) {
+            if (sel < NTools - 1) { sel = sel + 1; }
+            else { sel = 0; top = 0; }
+            if (sel > top + 3) { top = sel - 3; }
+            return;
+        }
+        if (k == K_RIGHT) { select_command(sel); return; }
         d = digit_key(k);
-        if (d >= 1 && d <= 4) { start_edit(d); return; }
-        if (k == K_EXE || k == K_OK || k == K_TOOLS) { start_edit(sel + 1); return; }
+        if (d >= 1 && d <= 4) { select_command(top + d - 1); return; }
+        if (k == K_EXE || k == K_OK || k == K_TOOLS) { select_command(sel); return; }
         if (k == K_LEFT || k == K_BACK) { view = VIEW_PROMPT; return; }
+        return;
+    }
+
+    if (view == VIEW_SETVAR) {
+        if (k == K_LEFT) { if (ask_var > 0) { ask_var = ask_var - 1; } return; }
+        if (k == K_RIGHT) { if (ask_var < 25) { ask_var = ask_var + 1; } return; }
+        if (k == K_BACK) { view = VIEW_TOOLS; return; }
+        if (k == K_DEL) { if (edit_toklen > 0) { edit_toklen = edit_toklen - 1; edit_tok[edit_toklen] = 0; } return; }
+        d = digit_key(k);
+        if (d >= 0) { append_tok(0x30 + d); return; }
+        if (k == K_PLUS) { append_tok(0xA6); return; }
+        if (k == K_MINUS) { append_tok(0xA7); return; }
+        if (k == K_MUL) { append_tok(0xA8); return; }
+        if (k == K_DIV) { append_tok(0xA9); return; }
+        if (k == K_DOT) { append_tok(0x2E); return; }
+        if (k == K_EXE || k == K_OK) {
+            // Evaluate expression into a variable BCD cell and store at ask_var.
+            int i;
+            for (i = 0; i < 16; i = i + 1) { wb(0x9268 + i, rb(edit_tok + i)); }
+            prepare_work(0x9268, 0x9588);
+            wb(0x91A4, 1); wb(0x91A5, 0); wb(0x91A6, 1); wb(0x91C7, 0x0E);
+            wb(0x91D4, 0x68); wb(0x91D5, 0x92); wb(0x9201, 1);
+            eval_argword = 0x9588;
+            eval_call(0xC670, &eval_argword);
+            var_set(ask_var, 0xC670);
+            commit_noarg(CMD_SET_VAR);
+            wb(tok_addr(cursor - 1, 0), ask_var);
+            view = VIEW_EDITOR;
+            return;
+        }
+        return;
+    }
+
+    if (view == VIEW_ASK) {
+        if (k == K_LEFT) { if (ask_var > 0) { ask_var = ask_var - 1; } return; }
+        if (k == K_RIGHT) { if (ask_var < 8) { ask_var = ask_var + 1; } return; }
+        if (k == K_BACK) { view = VIEW_TOOLS; return; }
+        if (k == K_EXE || k == K_OK) {
+            commit_noarg(CMD_ASK);
+            wb(tok_addr(cursor - 1, 0), ask_var);
+            view = VIEW_EDITOR;
+            return;
+        }
+        return;
+    }
+
+    if (view == VIEW_OPT) {
+        int n = (opt_menu == 1) ? 4 : 2;
+        if (k == K_UP) { if (opt_sel > 0) { opt_sel = opt_sel - 1; } return; }
+        if (k == K_DOWN) { if (opt_sel < n - 1) { opt_sel = opt_sel + 1; } return; }
+        if (k == K_LEFT || k == K_BACK) { view = VIEW_TOOLS; return; }
+        if (k == K_EXE || k == K_OK) {
+            if (opt_menu == 1) {
+                // Store the quoted preset comment as tokens in the program line.
+                char ct[8];
+                int j;
+                ct[0] = 0x22;
+                for (j = 0; j < 6; j = j + 1) { ct[1+j] = 0; }
+                if (opt_sel == 0) { ct[1]=0x59; ct[2]=0x65; ct[3]=0x73; ct[4]=0x22; }
+                if (opt_sel == 1) { ct[1]=0x4E; ct[2]=0x6F; ct[3]=0x22; }
+                if (opt_sel == 2) { ct[1]=0x4E; ct[2]=0x75; ct[3]=0x6D; ct[4]=0x62; ct[5]=0x65; ct[6]=0x72; ct[7]=0x3F; }
+                if (opt_sel == 3) { ct[1]=0x52; ct[2]=0x65; ct[3]=0x73; ct[4]=0x75; ct[5]=0x6C; ct[6]=0x74; ct[7]=0x3A; }
+                edit_toklen = 0;
+                for (j = 0; j < 8; j = j + 1) { append_tok(ct[j]); }
+                commit_noarg(CMD_COMMENT);
+                prog_set_tokens(cursor - 1, 0, edit_tok);
+            } else if (opt_menu == 2) {
+                commit_noarg(CMD_STYLE);
+                prog_set_tokens(cursor - 1, 0, opt_sel == 0 ? s_arrow : s_cross);
+            } else {
+                commit_noarg(CMD_ASK);
+            }
+            view = VIEW_EDITOR;
+            return;
+        }
+        return;
+    }
+
+    if (view == VIEW_SUB) {
+        if (k == K_UP) { if (subsel > 0) { subsel = subsel - 1; } return; }
+        if (k == K_DOWN) {
+            int mx = (submenu == 1) ? 3 : 1;
+            if (subsel < mx) { subsel = subsel + 1; }
+            return;
+        }
+        if (k == K_LEFT || k == K_BACK) { view = VIEW_TOOLS; return; }
+        if (k == K_EXE || k == K_OK || k == K_RIGHT) {
+            if (submenu == 1) { bg_opt = subsel; } else { unit_opt = subsel; }
+            view = VIEW_TOOLS;
+            return;
+        }
         return;
     }
 
     if (view == VIEW_ARG) {
         if (k == K_AC_MATRIX) { view = VIEW_EDITOR; return; }
         if (k == K_DEL) {
+            if (edit_toklen > 0) { edit_toklen = edit_toklen - 1; }
             if (edit_stage == 1) { edit_a2 = edit_a2 / 10; }
             else { edit_a1 = edit_a1 / 10; }
             if (edit_a1 == 0 && edit_a2 == 0) { edit_state = 0; }
             return;
         }
-        if (k == K_NEG) { edit_neg = 1 - edit_neg; return; }
+        if (k == K_NEG) { edit_neg = 1 - edit_neg; append_tok(0xA7); return; }
+        // Full calculator operators -> original token codes.
+        if (k == K_PLUS) { append_tok(0xA6); edit_state = 1; return; }
+        if (k == K_MINUS) { append_tok(0xA7); edit_state = 1; return; }
+        if (k == K_MUL) { append_tok(0xA8); edit_state = 1; return; }
+        if (k == K_DIV) { append_tok(0xA9); edit_state = 1; return; }
+        if (k == K_DOT) { append_tok(0x2E); edit_state = 1; return; }
+        if (k == K_LPAREN) { append_tok(0x60); edit_state = 1; return; }
+        if (k == K_RPAREN) { append_tok(0xD0); edit_state = 1; return; }
         d = digit_key(k);
         if (d >= 0) {
+            append_tok(0x30 + d);
             if (edit_stage == 1) { edit_a2 = edit_a2 * 10 + d; }
             else { edit_a1 = edit_a1 * 10 + d; }
             edit_state = 1;
@@ -307,18 +1116,25 @@ void handle_key(int k) {
                 edit_state = 0;
                 return;
             }
-            if (edit_state == 1) { edit_state = 2; return; }  // highlight Confirm
+            if (edit_state == 1) { edit_state = 2; return; }
             commit_arg();
             return;
         }
-        if (k == K_UP || k == K_DOWN) { return; }
         return;
     }
 
     if (view == VIEW_EDITOR) {
-        if (k == K_UP) { if (cursor > 0) { cursor = cursor - 1; } return; }
-        if (k == K_DOWN) { if (cursor < prog_count() && cursor < 3) { cursor = cursor + 1; } return; }
-        if (k == K_TOOLS) { view = VIEW_TOOLS; sel = 0; return; }
+        if (k == K_UP) {
+            if (cursor > 0) { cursor = cursor - 1; }
+            if (cursor < top) { top = cursor; }
+            return;
+        }
+        if (k == K_DOWN) {
+            if (cursor < prog_count()) { cursor = cursor + 1; }
+            if (cursor > top + 3) { top = cursor - 3; }
+            return;
+        }
+        if (k == K_TOOLS) { view = VIEW_TOOLS; sel = 0; top = 0; return; }
         if (k == K_EXE) { view = VIEW_RUN; draw_run(); return; }
         if (k == K_DEL) {
             if (cursor < prog_count()) { prog_delete(cursor); }
@@ -327,11 +1143,10 @@ void handle_key(int k) {
         }
         if (k == K_AC_MATRIX) { prog_clear(); cursor = 0; return; }
         d = digit_key(k);
-        if (d >= 1 && d <= 4) { start_edit(d); return; }
+        if (d >= 1 && d <= 4) { select_command(d - 1); return; }
         return;
     }
 
-    // RUN: any ordinary key returns to the editor, Esc goes back to prompt
     if (k == K_BACK || k == K_LEFT) { view = VIEW_PROMPT; }
     else { view = VIEW_EDITOR; }
 }
@@ -342,6 +1157,11 @@ void main(void) {
     view = VIEW_PROMPT;
     cursor = 0;
     sel = 0;
+    top = 0;
+    submenu = 0;
+    subsel = 0;
+    bg_opt = 0;
+    unit_opt = 0;
     guard = 1;
     prev_key = -1;
     edit_cmd = 0;
@@ -349,23 +1169,55 @@ void main(void) {
     tx = 96;
     ty = 32;
     th = 0;
+    fracx = 0;
+    fracy = 0;
+    pen_down = 1;
+    var_clear();
+    meta_clear();
     wb(ADDR_STATE + ST_VIEW, VIEW_PROMPT);
     draw_prompt();
     while (1) {
         int k = key();
         mask_status();
+        // --- live evaluator probe: 0xC681=1 requests a run ---
+        if (rb(0xC681) == 1) {
+            int i;
+            int st;
+            // Firmware globals required by the evaluator's token dispatcher
+            // (captured at 92B 0x16F16 entry; cwapp leaves them at 0).
+            wb(0x91A4, 0x01); wb(0x91A5, 0x00); wb(0x91A6, 0x01);
+            wb(0x91C7, 0x0E); wb(0x91D4, 0x68); wb(0x91D5, 0x92);
+            wb(0x9201, 0x01);
+            // The evaluator ADVANCES the word pointed to by ER0 (work buffer
+            // pointer), so it must be reset before every call.
+            eval_argword = 0x9588;
+            for (i = 0; i < 16; i = i + 1) { wb(0x9268 + i, rb(0xC682 + i)); }
+            prepare_work(0x9268, 0x9588);
+            st = eval_call(0xC670, &eval_argword);
+            decode_bcd32(0xC670, 0xC692);
+            wb(0xC690, st & 255);
+            wb(0xC691, 1);
+            wb(0xC681, 2);
+        }
         if (k < 0) { prev_key = -1; delay(1); continue; }
         if (k == prev_key) { delay(1); continue; }
         prev_key = k;
         handle_key(k);
         wb(ADDR_STATE + ST_VIEW, view);
         wb(ADDR_STATE + ST_CURSOR, cursor);
+        wb(ADDR_STATE + ST_ARGSTAGE, sel);   // TOOLS selected row, for live nav
+        wb(0xC6E0, bg_opt);                  // live verification of submenu setting
+        wb(0xC6E1, unit_opt);
+        wb(0xC6E2, subsel);                  // submenu selection marker (0..3 / 0..1)
         wb(ADDR_STATE + ST_LASTKEY, k & 255);
         if (view == VIEW_PROMPT) { draw_prompt(); }
         else if (view == VIEW_TOOLS) { draw_tools(); }
         else if (view == VIEW_ARG) { draw_arg(); }
         else if (view == VIEW_EDITOR) { draw_editor(); }
-        // VIEW_RUN keeps the turtle canvas already rendered by draw_run().
+        else if (view == VIEW_SUB) { draw_submenu(); }
+        else if (view == VIEW_OPT) { draw_optmenu(); }
+        else if (view == VIEW_ASK) { draw_ask(); }
+        else if (view == VIEW_SETVAR) { draw_setvar(); }
         delay(1);
     }
 }

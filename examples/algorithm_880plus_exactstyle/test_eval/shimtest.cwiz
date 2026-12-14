@@ -1,0 +1,10 @@
+#for 880
+#cwapp 14 "EvalTest" algo_icon.png
+int eval_call(int a, int b) {
+    return 0x5A5A;
+}
+void main(void) {
+    int r;
+    r = eval_call(0x924C, 0x9588);
+    while (1) { delay(1); }
+}
