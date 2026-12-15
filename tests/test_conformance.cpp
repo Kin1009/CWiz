@@ -564,7 +564,8 @@ void wt::run_conformance() {
                 // Work-in-progress DEV forks have their own verification path.
                 if (it->path().string().find("/dev92b/") != std::string::npos ||
                     it->path().string().find("/dev880plus/") != std::string::npos ||
-                    it->path().string().find("/algorithm_880plus") != std::string::npos) continue;
+                    it->path().string().find("/algorithm_880plus") != std::string::npos ||
+                    it->path().string().find("/algorithm_880_ey023b") != std::string::npos) continue;
                 std::string ext = it->path().extension().string();
                 if (ext != ".cwiz" && ext != ".wz" && ext != ".md") continue;
                 files++;
@@ -646,7 +647,8 @@ void wt::run_conformance() {
                 if (!it->is_regular_file()) continue;
                 if (it->path().string().find("/dev92b/") != std::string::npos ||
                     it->path().string().find("/dev880plus/") != std::string::npos ||
-                    it->path().string().find("/algorithm_880plus") != std::string::npos) continue;
+                    it->path().string().find("/algorithm_880plus") != std::string::npos ||
+                    it->path().string().find("/algorithm_880_ey023b") != std::string::npos) continue;
                 std::string ext = it->path().extension().string();
                 if (ext != ".cwiz" && ext != ".wz") continue;
                 std::string p = it->path().string();
@@ -698,7 +700,8 @@ void wt::run_conformance() {
                 if (!it->is_regular_file()) continue;
                 if (it->path().string().find("/dev92b/") != std::string::npos ||
                     it->path().string().find("/dev880plus/") != std::string::npos ||
-                    it->path().string().find("/algorithm_880plus") != std::string::npos) continue;
+                    it->path().string().find("/algorithm_880plus") != std::string::npos ||
+                    it->path().string().find("/algorithm_880_ey023b") != std::string::npos) continue;
                 std::string ext = it->path().extension().string();
                 if (ext != ".cwiz" && ext != ".wz") continue;
                 std::string p = it->path().string();

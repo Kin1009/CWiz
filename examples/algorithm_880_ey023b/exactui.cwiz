@@ -1,0 +1,81 @@
+// exactui.cwiz - pixel-exact rendering for the fx-92B Algorithm app.
+//
+// The ClassWiz CW display is 192 px wide.  Every glyph here is copied from the
+// FY-523A ROM's own UN_00 table (see gen_exactfont.py): 10 ink columns x 13
+// rows, 11 px advance, exactly the font the fx-92B Algorithm screens use.
+// No system font and no re-drawn approximation is involved.
+
+#pragma once
+
+#include "exactfont.cwiz"
+#include "pointer.cwiz"
+
+#define BIG_W   10
+#define BIG_H   13
+#define BIG_ADV 11
+
+// Draw one 10x13 glyph from the ROM-derived table.  `code` is a raw firmware
+// character code (0x10..0xEF); codes outside that range draw '?'.
+void bigchar(int x, int y, int code) {
+    int base;
+    int r;
+    int b;
+    int w;
+    if (code < 0x10 || code > 0xEF) { code = 0x3F; }
+    base = (code - 0x10) * 26;
+    for (r = 0; r < BIG_H; r = r + 1) {
+        // exact_font rows are the LE16 row words copied from ROM
+        w = (exact_font[base + r * 2 + 1] << 8) | exact_font[base + r * 2];
+        for (b = 0; b < BIG_W; b = b + 1) {
+            if (((w >> (15 - b)) & 1) == 1) { pixel(x + b, y + r, 1); }
+        }
+    }
+}
+
+// Draw a NUL-terminated ROM string; return the x just past the last glyph.
+int bigtext(int x, int y, int *s) {
+    int c;
+    while (1) {
+        c = s[0];
+        if (c == 0) { return x; }
+        bigchar(x, y, c);
+        x = x + BIG_ADV;
+        s = s + 1;
+    }
+}
+
+// Signed decimal in the same 11 px cell.  Returns the end x.
+int bignum(int x, int y, int n) {
+    int neg = 0;
+    int tmp[8];
+    int len = 0;
+    if (n < 0) { neg = 1; n = 0 - n; }
+    if (n == 0) {
+        tmp[0] = 0;
+        len = 1;
+    } else {
+        while (n > 0) {
+            tmp[len] = n % 10;
+            len = len + 1;
+            n = n / 10;
+        }
+    }
+    if (neg == 1) { bigchar(x, y, 0x2D); x = x + BIG_ADV; }
+    while (len > 0) {
+        len = len - 1;
+        bigchar(x, y, 0x30 + tmp[len]);
+        x = x + BIG_ADV;
+    }
+    return x;
+}
+
+// The original marks the selected menu row by inverting the whole 13 px band.
+void select_row(int y) {
+    invert_rect(0, y, 192, BIG_H);
+}
+
+// A small filled right-pointing pointer, drawn exactly where the original
+// draws the "Confirm" selector (a 5x9 triangle at the start of the row).
+void bigpointer(int x, int y) {
+    sprite(x, y + 2, 10, 10, confirm_ptr);
+}
